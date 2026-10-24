@@ -14,7 +14,7 @@ Read / write individual keys::
 Temporarily override with a context manager::
 
     with sg.rc_context({"plot.confidence_level": 0.95}):
-        fig, ax = sg.plot_fit_result(...)
+        axes = sg.plot_fit_result(...)
 
 Load from a TOML file::
 

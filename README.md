@@ -14,7 +14,7 @@
 
 - **Operators and Correlation Matrices**: Sigmond's BL/GI operator labels, `CorrT` correlator keys and VEV keys parse into immutable, hashable objects (`BasicLapHOperator`, `GenIrrepOperator`, `CorrelatorAtTimeInfo`, `VEVInfo`) that print Sigmond's canonical short form. Loaded correlators carry typed infos, so they filter and group like other observables. A metadata-only `CorrelatorIndex` (`loader.correlators`) finds them, and `index.matrix(operators)` assembles a complete, labeled `(time, sink, source)` matrix with Hermitian completion, VEV subtraction (bins are resampled jointly before subtracting) and complex basis changes. See `docs/operators_correlators_api_design.md`.
 
-- **Plotting**: General observable plots, such as histograms and corner plots, are provided by `SamplingPlotter`. Spectrum plotting of energy levels is provided by `SpectrumPlotter`, and a WIP fit-result plotter lives in `fitting/fit_plotter.py`.
+- **Plotting**: General observable plots, such as histograms and corner plots, are provided by `SamplingPlotter`. Spectrum plotting of energy levels is provided by `SpectrumPlotter`, and `plot_fit_result` (in `fitting/fit_plotter.py`) draws data, error ellipses and a fitted model band on either backend.
 
 - **Runtime Configuration**: Global `rcparams` support package-level defaults for plotting behavior, metric selection, confidence levels, color/marker palettes, and the `KnownEnsembles` XML database path. Settings can be temporarily overridden or saved/loaded from TOML config files.
 

@@ -828,6 +828,10 @@ class SamplingStats(MultiEnsembleCollection):
         x_sampling: SigmondSampling,
         y_sampling: SigmondSampling,
         confidence_level: float = 0.68,
+        *,
+        center: str = "mean",
+        coverage: str = "joint",
+        estimator: str = "covariance",
     ) -> tuple[float, float, float, float, float]:
         """
         Calculate parameters for a confidence ellipse of correlated 2D data.
@@ -836,13 +840,34 @@ class SamplingStats(MultiEnsembleCollection):
             x_sampling: SigmondSampling for x-coordinate
             y_sampling: SigmondSampling for y-coordinate
             confidence_level: Confidence level for the ellipse (default: 0.68 = 1σ)
+            center: ``"mean"`` (resample means) or ``"full"`` (full-sample values)
+            coverage: ``"joint"`` encloses ``confidence_level`` of a 2D Gaussian
+                (chi-squared with 2 dof); ``"marginal"`` makes each projection
+                onto an axis the 1D ``confidence_level`` interval (1 dof), so at
+                0.68 the projections are the ±1σ error bars.
+            estimator: ``"covariance"`` uses the resample covariance.
+                ``"robust"`` (bootstrap only) takes each width from the
+                equal-tail percentile interval and the correlation from
+                Spearman's rank correlation, converted to the Gaussian Pearson
+                value ``2 sin(π ρ_s / 6)``; heavy resample tails then do not
+                inflate the ellipse. ``"auto"`` is robust for bootstrap
+                samplings and covariance otherwise.
 
         Returns:
             Tuple of (center_x, center_y, width, height, angle_degrees)
-            - center_x, center_y: Center of ellipse (means)
+            - center_x, center_y: Center of ellipse
             - width, height: Ellipse dimensions (scaled by chi-squared value)
             - angle_degrees: Rotation angle in degrees
         """
+        if center not in ("mean", "full"):
+            raise ValueError(f"center must be 'mean' or 'full', got {center!r}")
+        if coverage not in ("joint", "marginal"):
+            raise ValueError(f"coverage must be 'joint' or 'marginal', got {coverage!r}")
+        if estimator not in ("covariance", "robust", "auto"):
+            raise ValueError(
+                f"estimator must be 'covariance', 'robust' or 'auto', got {estimator!r}"
+            )
+
         # Extract resampled values
         x_data = x_sampling.resampled_values
         y_data = y_sampling.resampled_values
@@ -850,14 +875,33 @@ class SamplingStats(MultiEnsembleCollection):
         if len(x_data) != len(y_data):
             raise ValueError("x and y samplings must have same number of resamples")
 
-        # Calculate centers (means)
-        center_x = x_sampling.mean
-        center_y = y_sampling.mean
+        if center == "mean":
+            center_x, center_y = x_sampling.mean, y_sampling.mean
+        else:
+            center_x, center_y = x_sampling.full_sample_value, y_sampling.full_sample_value
 
-        # Calculate covariance matrix of the estimates (jackknife-scaled if needed)
-        cov_matrix = np.cov(x_data, y_data, ddof=1) * analyzer_for(
-            x_sampling.sampling_info
-        ).variance_scale(len(x_data))
+        is_bootstrap = x_sampling.sampling_info.method == "bootstrap"
+        if estimator == "auto":
+            estimator = "robust" if is_bootstrap else "covariance"
+
+        if estimator == "robust":
+            if not is_bootstrap:
+                raise ValueError("estimator='robust' needs bootstrap samplings")
+            from scipy.stats import norm, spearmanr
+
+            # Gaussian sigma whose equal-tail interval matches the percentile one
+            tail = 50 * (1 - confidence_level)
+            z = norm.ppf(1 - tail / 100)
+            sx, sy = (np.subtract(*np.percentile(v, [100 - tail, tail])) / (2 * z)
+                      for v in (x_data, y_data))
+            rho = spearmanr(x_data, y_data).statistic
+            r = 2 * np.sin(np.pi * rho / 6) if np.isfinite(rho) else 0.0
+            cov_matrix = np.array([[sx**2, r * sx * sy], [r * sx * sy, sy**2]])
+        else:
+            # Covariance of the estimates (jackknife-scaled if needed)
+            cov_matrix = np.cov(x_data, y_data, ddof=1) * analyzer_for(
+                x_sampling.sampling_info
+            ).variance_scale(len(x_data))
 
         # Get eigenvalues and eigenvectors
         eigenvals, eigenvecs = np.linalg.eigh(cov_matrix)
@@ -871,17 +915,39 @@ class SamplingStats(MultiEnsembleCollection):
         angle_rad = np.arctan2(eigenvecs[1, 0], eigenvecs[0, 0])
         angle_degrees = np.degrees(angle_rad)
 
-        # Scale ellipse by chi-squared value for confidence level
-        # For 2D data, chi-squared distribution with 2 DOF
-        from scipy.stats import chi2
-
-        chi2_val = chi2.ppf(confidence_level, df=2)
+        # Scale by the chi-squared quantile: 2 dof for a joint region, 1 dof
+        # for marginal projections
+        chi2_val = chi2.ppf(confidence_level, df=2 if coverage == "joint" else 1)
 
         # Width and height are 2 * sqrt(eigenvalue * chi2_val)
-        width = 2 * np.sqrt(eigenvals[0] * chi2_val)
-        height = 2 * np.sqrt(eigenvals[1] * chi2_val)
+        width = 2 * np.sqrt(max(eigenvals[0], 0.0) * chi2_val)
+        height = 2 * np.sqrt(max(eigenvals[1], 0.0) * chi2_val)
 
-        return center_x, center_y, width, height, angle_degrees
+        return (float(center_x), float(center_y), float(width), float(height),
+                float(angle_degrees))
+
+    @staticmethod
+    def confidence_ellipse_polygon(
+        x_sampling: SigmondSampling,
+        y_sampling: SigmondSampling,
+        confidence_level: float = 0.68,
+        *,
+        n_points: int = 120,
+        **options,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Outline ``(xs, ys)`` of :meth:`confidence_ellipse_params`'s ellipse.
+
+        ``options`` are passed on (``center``, ``coverage``, ``estimator``).
+        The outline is in data coordinates, so it can be drawn as a polygon
+        on any axes scaling.
+        """
+        cx, cy, width, height, angle = SamplingStats.confidence_ellipse_params(
+            x_sampling, y_sampling, confidence_level, **options
+        )
+        t = np.linspace(0, 2 * np.pi, n_points)
+        u, v = 0.5 * width * np.cos(t), 0.5 * height * np.sin(t)
+        c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        return cx + c * u - s * v, cy + s * u + c * v
 
     def chi_squared_by_samplings(
         self,

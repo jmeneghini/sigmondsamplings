@@ -1,18 +1,26 @@
-"""Plot fitted sampling models."""
+"""Plot fitted sampling models.
+
+:func:`plot_fit_result` is built on :mod:`slat.plotting`, so it draws on both the
+matplotlib and plotly backends. The chi-squared landscape plots below it are
+still matplotlib-only.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.collections import LineCollection
-from matplotlib.patches import Ellipse
+
+import slat.plotting as slp
+from slat.plotting.lifecycle import figure_factory
 
 from ..colors import COLORS
 from ..observable_collection import ObservableCollection
+from ..plotting._util import resolve_axes
 from ..rcparams import rc
 from ..sampling import SigmondSampling
 from ..stats import SamplingStats
@@ -47,26 +55,27 @@ class FitPlotStyle:
 
     Any color field left as ``None`` resolves to the rc-derived primary fit
     color. ``confidence_level=None`` resolves to ``rc["plot.confidence_level"]``.
-    Label fields with ``None`` either auto-format from the confidence level
-    (``band_label``, ``interval_label``) or are suppressed entirely.
+    ``band_label=None`` auto-formats from the confidence level; other labels
+    set to ``None`` are left out of the legend.
 
-    Every element also has a ``*_kwargs`` dict that is merged into the
-    matplotlib call last, so it overrides any typed field on conflict.
+    Every element also has a ``*_kwargs`` dict that is passed to the backend
+    call as its ``native`` escape (matplotlib or plotly keywords), overriding
+    the typed fields on conflict.
     """
 
     confidence_level: float | None = None
     fit_color: str | None = None
 
-    # Exact-x data points (errorbar)
+    # Data points: error bars where x is exact, ellipses where x is sampled
     show_data: bool = True
     data_color: str = "black"
     data_marker: str = "o"
     data_markersize: float = 4.0
     data_capsize: float = 3.0
-    data_label: str | None = "model at data"
+    data_label: str | None = "data"
     data_kwargs: dict[str, Any] = field(default_factory=dict)
 
-    # Noisy-x confidence ellipses
+    # Confidence ellipses for data points with a sampled x
     show_confidence_ellipses: bool = True
     ellipse_facecolor: str | None = None  # None -> fit_color
     ellipse_edgecolor: str = "black"
@@ -74,14 +83,23 @@ class FitPlotStyle:
     ellipse_linewidth: float = 1.0
     ellipse_center_color: str | None = None  # None -> data_color
     ellipse_center_markersize: float = 3.0
-    interval_label: str | None = None  # None -> auto from confidence_level
+    # See SamplingStats.confidence_ellipse_params. The defaults center each
+    # ellipse where an error bar would sit and make its projections the
+    # error-bar widths, robust to heavy bootstrap tails.
+    ellipse_center: Literal["full", "mean"] = "full"
+    ellipse_coverage: Literal["marginal", "joint"] = "marginal"
+    ellipse_estimator: Literal["auto", "robust", "covariance"] = "auto"
     ellipse_kwargs: dict[str, Any] = field(default_factory=dict)
 
-    # Bootstrap cloud
-    show_bootstrap_cloud: bool = True
+    # The model evaluated at each data x (the curve's value there, not data)
+    show_model_at_data: bool = False
+    model_at_data_label: str | None = "model at data"
+
+    # Bootstrap cloud of the data (or of the model at data without y_values)
+    show_bootstrap_cloud: bool = False
     cloud_color: str = "0.35"
     cloud_alpha: float = 0.12
-    cloud_size: float = 5.0
+    cloud_size: float = 2.0  # marker diameter in points
     cloud_kwargs: dict[str, Any] = field(default_factory=dict)
 
     # Confidence band
@@ -107,19 +125,22 @@ class FitPlotStyle:
     full_kwargs: dict[str, Any] = field(default_factory=dict)
 
     # Axes
+    title: str | None = None
+    xlabel: str | None = None  # None -> auto from model
+    ylabel: str | None = None  # None -> auto from model
     grid: bool = True
     grid_alpha: float = 0.25
     show_legend: bool = True
+    legend_loc: str | None = None
     legend_frameon: bool = False
-    xlabel: str | None = None  # None -> auto from model
-    ylabel: str | None = None  # None -> auto from model
+    legend_fontsize: float | None = None
 
     # Fit-summary annotation box (params + metrics)
     display_params: bool = False
     metrics: Iterable[str] | None = None  # e.g. ["chi_squared", "chi2_per_dof", "aic"]
     annotation_loc: str = "upper right"
     annotation_fontsize: float | None = None
-    annotation_bbox: dict[str, Any] | None = None
+    annotation_kwargs: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -132,7 +153,6 @@ class _ResolvedStyle:
     ellipse_center_color: str
     band_color: str
     mean_color: str
-    interval_label: str | None
     band_label: str | None
     style: FitPlotStyle
 
@@ -156,43 +176,53 @@ def _resolve_style(style: FitPlotStyle | None) -> _ResolvedStyle:
         ellipse_center_color=style.ellipse_center_color or style.data_color,
         band_color=style.band_color or primary,
         mean_color=style.mean_color or primary,
-        interval_label=(
-            style.interval_label
-            if style.interval_label is not None
-            else f"{cl * 100:.0f}% interval"
-        ),
         band_label=(style.band_label if style.band_label is not None else f"{cl * 100:.0f}% band"),
         style=style,
     )
 
 
+@figure_factory
 def plot_fit_result(
     x_values: Iterable[float] | Iterable[SigmondSampling] | np.ndarray,
+    y_values: Iterable[SigmondSampling] | None,
     model_func: SigmondModelFunc | Callable,
     fit_result: FitResult | None = None,
     *,
+    axes: slp.Axes | None = None,
+    figsize: tuple[float, float] | None = None,
+    backend: str | None = None,
     x_fit_values: np.ndarray | None = None,
-    ax: plt.Axes | None = None,
     x_fit_range: tuple[float, float] | None = None,
-    n_fit_points: int = 100,
+    n_fit_points: int = 200,
     show_fit: bool = True,
-    figsize: tuple[float, float] = (10, 6),
     model_latex_str: str | None = None,
     independent_var_latex: str | None = None,
-    data_samplings: Iterable[SigmondSampling] | None = None,
     style: FitPlotStyle | None = None,
-) -> tuple[plt.Figure, plt.Axes]:
-    """Plot a fitted model against exact or sampled x-values.
+) -> slp.Axes:
+    """Plot data and a fitted model's band against exact or sampled x-values.
 
-    Exact x-values are plotted with vertical model intervals.  Sampled x-values
-    are plotted with confidence ellipses and optional bootstrap clouds.
+    Args:
+        x_values: The data's x, as numbers or as samplings. A sampling whose
+            resamples vary is a noisy x and gets a confidence ellipse.
+        y_values: The data's y samplings, one per x; ``None`` plots the model
+            only. They are also the data for ``style.metrics``.
+        model_func: A fitted :class:`SigmondModelFunc`, or a raw callable
+            together with ``fit_result``.
+        fit_result: Builds the model from a raw ``model_func``.
+        axes: Axes to draw on, or a native axes (e.g. ``plt.Axes``); a new
+            figure is created when omitted.
+        figsize, backend: For the new figure when ``axes`` is omitted.
+        x_fit_values, x_fit_range, n_fit_points: Where the model band is
+            evaluated; by default 10% beyond the data on each side.
+        show_fit: Draw the model band and lines.
+        model_latex_str, independent_var_latex: Labels for a raw callable.
+        style: Per-element styling, see :class:`FitPlotStyle`.
 
-    All per-element styling (colors, labels, alphas, linewidths, raw matplotlib
-    kwargs) lives on :class:`FitPlotStyle`. Defaults for confidence level and
-    primary color are read from ``rc["plot.confidence_level"]`` and
-    ``rc["plot.colors"][0]`` (falling back to :data:`sigmondsamplings.COLORS`).
+    Returns:
+        The Axes drawn on (``axes.native`` is the backend's own object).
     """
     resolved = _resolve_style(style)
+    s = resolved.style
 
     model = _resolve_model(
         model_func,
@@ -203,40 +233,33 @@ def plot_fit_result(
     x_samplings = _as_x_samplings(x_values, model, independent_var_latex)
     if len(x_samplings) == 0:
         raise ValueError("x_values must contain at least one value")
-
-    if ax is None:
-        fig, ax = plt.subplots(figsize=figsize)
-    else:
-        fig = ax.figure
-
+    y_samplings = None if y_values is None else _as_y_samplings(y_values, len(x_samplings))
     x_has_noise = [_sampling_has_variation(x) for x in x_samplings]
-    y_samplings = [
-        _evaluate_model_at_x(model, x, noisy) for x, noisy in zip(x_samplings, x_has_noise)
-    ]
 
-    if resolved.style.show_data:
-        if any(x_has_noise):
-            _plot_noisy_x_points(ax, x_samplings, y_samplings, x_has_noise, resolved)
-        else:
-            _plot_exact_x_points(ax, x_samplings, y_samplings, resolved)
-
-    if resolved.style.show_bootstrap_cloud:
-        _plot_bootstrap_cloud(ax, x_samplings, y_samplings, x_has_noise, resolved)
+    axes = resolve_axes(axes, figsize=figsize, backend=backend)
 
     if show_fit:
-        x_fit = _x_fit_grid(
-            x_samplings,
-            x_has_noise,
-            x_fit_values,
-            x_fit_range,
-            n_fit_points,
-        )
-        _plot_model_band(ax, model, x_fit, resolved.style.show_confidence_band, resolved)
+        x_fit = _x_fit_grid(x_samplings, x_fit_values, x_fit_range, n_fit_points)
+        _plot_model_band(axes, model, x_fit, resolved)
 
-    _apply_fit_labels(ax, model, x_samplings, resolved)
-    _render_fit_annotation(ax, model, x_samplings, data_samplings, resolved)
-    fig.tight_layout()
-    return fig, ax
+    model_at_data = None
+    if s.show_model_at_data or (s.show_bootstrap_cloud and y_samplings is None):
+        model_at_data = [
+            model(x if noisy else x.full_sample_value) for x, noisy in zip(x_samplings, x_has_noise)
+        ]
+
+    if s.show_bootstrap_cloud:
+        _plot_bootstrap_cloud(axes, x_samplings, y_samplings or model_at_data, x_has_noise, resolved)
+    if s.show_model_at_data:
+        _plot_points(axes, x_samplings, model_at_data, x_has_noise, resolved, s.model_at_data_label,
+                     ellipses=False)
+    if s.show_data and y_samplings is not None:
+        _plot_points(axes, x_samplings, y_samplings, x_has_noise, resolved, s.data_label,
+                     ellipses=s.show_confidence_ellipses)
+
+    _apply_fit_labels(axes, model, x_samplings, resolved)
+    _render_fit_annotation(axes, model, x_samplings, y_samplings, resolved)
+    return axes
 
 
 def _resolve_model(
@@ -296,6 +319,15 @@ def _as_x_samplings(
     )
 
 
+def _as_y_samplings(y_values, n: int) -> list[SigmondSampling]:
+    values = [y_values] if isinstance(y_values, SigmondSampling) else _as_flat_values(y_values)
+    if not all(isinstance(y, SigmondSampling) for y in values):
+        raise TypeError("y_values must be SigmondSampling objects")
+    if len(values) != n:
+        raise ValueError(f"y_values has {len(values)} entries but x_values has {n}")
+    return values
+
+
 def _as_flat_values(values) -> list:
     if isinstance(values, np.ndarray):
         return list(np.asarray(values, dtype=object).reshape(-1))
@@ -318,144 +350,116 @@ def _sampling_has_variation(sampling: SigmondSampling) -> bool:
     return values.size > 0 and not np.allclose(values, values[0])
 
 
-def _sampling_yerr(sampling: SigmondSampling, confidence_level: float):
+def _sampling_yerr(sampling: SigmondSampling, confidence_level: float) -> np.ndarray:
+    """``(2, 1)`` lower/upper offsets: the percentile interval for bootstrap, else ±error."""
     center = sampling.full_sample_value
     if sampling.sampling_info.method == "bootstrap":
         lower, upper = sampling.confidence_interval(confidence_level)
         return np.array([[max(0.0, center - lower)], [max(0.0, upper - center)]])
-    return sampling.error
+    return np.full((2, 1), sampling.error)
 
 
-def _evaluate_model_at_x(model, x_sampling: SigmondSampling, x_has_noise: bool):
-    x_value = x_sampling if x_has_noise else x_sampling.full_sample_value
-    return model(x_value)
+def _hover(x: SigmondSampling, y: SigmondSampling, noisy_x: bool) -> str:
+    name = y.observable_info.latex_str or y.observable_info.name
+    x_text = x.pdg_format() if noisy_x else f"{x.full_sample_value:g}"
+    return f"{name}<br>x = {x_text}<br>y = {y.pdg_format()}"
 
 
-def _data_errorbar_kwargs(resolved: _ResolvedStyle, *, include_label: bool) -> dict[str, Any]:
-    s = resolved.style
-    kwargs = {
-        "fmt": s.data_marker,
-        "color": s.data_color,
-        "markersize": s.data_markersize,
-        "capsize": s.data_capsize,
-        "zorder": 10,
-    }
-    if include_label:
-        kwargs["label"] = s.data_label
-    kwargs.update(s.data_kwargs)
-    if not include_label:
-        kwargs.pop("label", None)
-    return kwargs
-
-
-def _plot_exact_x_points(
-    ax: plt.Axes,
-    x_samplings: list[SigmondSampling],
-    y_samplings: list[SigmondSampling],
-    resolved: _ResolvedStyle,
-) -> None:
-    x_points = np.array([x.full_sample_value for x in x_samplings])
-    y_points = np.array([y.full_sample_value for y in y_samplings])
-    y_errors = np.hstack([_sampling_yerr(y, resolved.confidence_level) for y in y_samplings])
-    ax.errorbar(
-        x_points,
-        y_points,
-        yerr=y_errors,
-        **_data_errorbar_kwargs(resolved, include_label=True),
-    )
-
-
-def _plot_noisy_x_points(
-    ax: plt.Axes,
+def _plot_points(
+    axes: slp.Axes,
     x_samplings: list[SigmondSampling],
     y_samplings: list[SigmondSampling],
     x_has_noise: list[bool],
     resolved: _ResolvedStyle,
+    label: str | None,
+    *,
+    ellipses: bool,
 ) -> None:
+    """Error bars for exact x; ellipses (or a bare center) for sampled x.
+
+    The legend gets one entry, on the first mark drawn.
+    """
     s = resolved.style
-    ellipse_kwargs = {
-        "alpha": s.ellipse_alpha,
-        "fill": True,
-        "edgecolor": s.ellipse_edgecolor,
-        "facecolor": resolved.ellipse_facecolor,
-        "linewidth": s.ellipse_linewidth,
-        "zorder": 8,
-    }
-    ellipse_kwargs.update(s.ellipse_kwargs)
+    cl = resolved.confidence_level
+    exact = [i for i, noisy in enumerate(x_has_noise) if not noisy]
+    noisy = [i for i, n in enumerate(x_has_noise) if n]
 
-    exact_kwargs = _data_errorbar_kwargs(resolved, include_label=False)
-
-    for x, y, noisy in zip(x_samplings, y_samplings, x_has_noise):
-        if noisy:
-            if s.show_confidence_ellipses:
-                center_x, center_y, width, height, angle = SamplingStats.confidence_ellipse_params(
-                    x, y, resolved.confidence_level
-                )
-                ax.add_patch(
-                    Ellipse(
-                        (center_x, center_y),
-                        width,
-                        height,
-                        angle=angle,
-                        **ellipse_kwargs,
-                    )
-                )
-            else:
-                center_x = x.full_sample_value
-                center_y = y.full_sample_value
-            ax.plot(
-                center_x,
-                center_y,
-                s.data_marker,
-                color=resolved.ellipse_center_color,
-                markersize=s.ellipse_center_markersize,
+    with axes.legend_group():
+        if exact:
+            axes.errorbar(
+                [x_samplings[i].full_sample_value for i in exact],
+                [y_samplings[i].full_sample_value for i in exact],
+                yerr=np.hstack([_sampling_yerr(y_samplings[i], cl) for i in exact]),
+                color=s.data_color,
+                marker=s.data_marker,
+                markersize=s.data_markersize,
+                capsize=s.data_capsize,
+                label=label,
                 zorder=10,
+                hover=[_hover(x_samplings[i], y_samplings[i], False) for i in exact],
+                native=s.data_kwargs or None,
             )
-        else:
-            ax.errorbar(
-                x.full_sample_value,
-                y.full_sample_value,
-                yerr=_sampling_yerr(y, resolved.confidence_level),
-                **exact_kwargs,
+            label = None
+        for i in noisy:
+            x, y = x_samplings[i], y_samplings[i]
+            if ellipses:
+                xs, ys = SamplingStats.confidence_ellipse_polygon(
+                    x, y, cl,
+                    center=s.ellipse_center,
+                    coverage=s.ellipse_coverage,
+                    estimator=s.ellipse_estimator,
+                )
+                axes.polygon(
+                    xs,
+                    ys,
+                    facecolor=resolved.ellipse_facecolor,
+                    edgecolor=s.ellipse_edgecolor,
+                    linewidth=s.ellipse_linewidth,
+                    alpha=s.ellipse_alpha,
+                    label=label,
+                    zorder=8,
+                    native=s.ellipse_kwargs or None,
+                )
+                label = None
+            axes.points(
+                [x.full_sample_value],
+                [y.full_sample_value],
+                color=resolved.ellipse_center_color,
+                marker=s.data_marker,
+                markersize=s.ellipse_center_markersize,
+                label=label,
+                zorder=10,
+                hover=[_hover(x, y, True)],
             )
-
-    if s.show_confidence_ellipses and resolved.interval_label:
-        ax.plot(
-            [],
-            [],
-            s.data_marker,
-            color=resolved.ellipse_center_color,
-            label=resolved.interval_label,
-        )
+            label = None
 
 
 def _plot_bootstrap_cloud(
-    ax: plt.Axes,
+    axes: slp.Axes,
     x_samplings: list[SigmondSampling],
     y_samplings: list[SigmondSampling],
     x_has_noise: list[bool],
     resolved: _ResolvedStyle,
 ) -> None:
     s = resolved.style
-    cloud_kwargs = {
-        "alpha": s.cloud_alpha,
-        "s": s.cloud_size,
-        "color": s.cloud_color,
-        "zorder": 2,
-    }
-    cloud_kwargs.update(s.cloud_kwargs)
+    xs, ys = [], []
     for x, y, noisy in zip(x_samplings, y_samplings, x_has_noise):
-        y_samples = y.resampled_values
-        if noisy:
-            x_samples = x.resampled_values
-        else:
-            x_samples = np.full_like(y_samples, x.full_sample_value, dtype=float)
-        ax.scatter(x_samples, y_samples, **cloud_kwargs)
+        y_samples = np.asarray(y.resampled_values, dtype=float)
+        xs.append(x.resampled_values if noisy else np.full_like(y_samples, x.full_sample_value))
+        ys.append(y_samples)
+    axes.points(
+        np.concatenate(xs),
+        np.concatenate(ys),
+        color=s.cloud_color,
+        alpha=s.cloud_alpha,
+        markersize=s.cloud_size,
+        zorder=2,
+        native=s.cloud_kwargs or None,
+    )
 
 
 def _x_fit_grid(
     x_samplings: list[SigmondSampling],
-    x_has_noise: list[bool],
     x_fit_values: np.ndarray | None,
     x_fit_range: tuple[float, float] | None,
     n_fit_points: int,
@@ -464,9 +468,7 @@ def _x_fit_grid(
         return _as_numeric_array(x_fit_values, "x_fit_values")
 
     if x_fit_range is None:
-        x_centers = [
-            x.mean if noisy else x.full_sample_value for x, noisy in zip(x_samplings, x_has_noise)
-        ]
+        x_centers = [x.full_sample_value for x in x_samplings]
         x_min, x_max = min(x_centers), max(x_centers)
         span = x_max - x_min
         if span == 0:
@@ -477,84 +479,78 @@ def _x_fit_grid(
 
 
 def _plot_model_band(
-    ax: plt.Axes,
+    axes: slp.Axes,
     model,
     x_fit: np.ndarray,
-    show_confidence_band: bool,
     resolved: _ResolvedStyle,
 ) -> None:
     s = resolved.style
     means, lowers, uppers, fulls = model.evaluate_summary(x_fit, resolved.confidence_level)
 
-    band_kwargs = {
-        "alpha": s.band_alpha,
-        "color": resolved.band_color,
-        "linewidth": 0,
-        "label": resolved.band_label,
-        "zorder": 3,
-    }
-    band_kwargs.update(s.band_kwargs)
-
-    mean_kwargs = {
-        "color": resolved.mean_color,
-        "linewidth": s.mean_linewidth,
-        "label": s.mean_label,
-        "zorder": 6,
-    }
-    mean_kwargs.update(s.mean_kwargs)
-
-    full_kwargs = {
-        "color": s.full_color,
-        "linewidth": s.full_linewidth,
-        "linestyle": s.full_linestyle,
-        "label": s.full_label,
-        "zorder": 7,
-    }
-    full_kwargs.update(s.full_kwargs)
-
-    if show_confidence_band:
-        ax.fill_between(x_fit, lowers, uppers, **band_kwargs)
-    if s.show_mean:
-        ax.plot(x_fit, means, **mean_kwargs)
+    with axes.legend_group():
+        if s.show_confidence_band:
+            axes.band(
+                x_fit,
+                lowers,
+                uppers,
+                color=resolved.band_color,
+                alpha=s.band_alpha,
+                label=resolved.band_label,
+                zorder=3,
+                native=s.band_kwargs or None,
+            )
+        if s.show_mean:
+            axes.line(
+                x_fit,
+                means,
+                color=resolved.mean_color,
+                linewidth=s.mean_linewidth,
+                label=s.mean_label,
+                zorder=6,
+                native=s.mean_kwargs or None,
+            )
     if s.show_full:
-        ax.plot(x_fit, fulls, **full_kwargs)
+        axes.line(
+            x_fit,
+            fulls,
+            color=s.full_color,
+            linewidth=s.full_linewidth,
+            linestyle=s.full_linestyle,
+            label=s.full_label,
+            zorder=7,
+            native=s.full_kwargs or None,
+        )
 
 
 def _apply_fit_labels(
-    ax: plt.Axes,
+    axes: slp.Axes,
     model,
     x_samplings: list[SigmondSampling],
     resolved: _ResolvedStyle,
 ) -> None:
     s = resolved.style
 
-    if s.ylabel is not None:
-        ax.set_ylabel(s.ylabel)
-    else:
-        y_label = model.get_latex_str_with_var()
-        if y_label:
-            ax.set_ylabel(_latex_label(y_label))
-        elif getattr(model.func, "__name__", None):
-            ax.set_ylabel(model.func.__name__)
-
-    if s.xlabel is not None:
-        ax.set_xlabel(s.xlabel)
-    else:
-        x_label = model.independent_var_latex or _x_latex_from_samplings(x_samplings)
-        if x_label:
-            ax.set_xlabel(_latex_label(x_label))
+    ylabel = s.ylabel
+    if ylabel is None:
+        ylabel = _latex_label(model.get_latex_str_with_var()) or getattr(
+            model.func, "__name__", None
+        )
+    xlabel = s.xlabel
+    if xlabel is None:
+        xlabel = _latex_label(model.independent_var_latex or _x_latex_from_samplings(x_samplings))
+    axes.set(xlabel=xlabel, ylabel=ylabel, title=s.title)
 
     if s.grid:
-        ax.grid(True, alpha=s.grid_alpha)
+        axes.grid(True, alpha=s.grid_alpha)
     if s.show_legend:
-        ax.legend(frameon=s.legend_frameon)
+        axes.legend(loc=s.legend_loc, frameon=s.legend_frameon, fontsize=s.legend_fontsize)
 
 
 def _render_fit_annotation(
-    ax: plt.Axes,
+    axes: slp.Axes,
     model,
     x_samplings: ObservableCollection,
-    data_samplings: Iterable[SigmondSampling] | None,
+    y_samplings: list[SigmondSampling] | None,
     resolved: _ResolvedStyle,
 ) -> None:
     s = resolved.style
@@ -565,50 +561,47 @@ def _render_fit_annotation(
     if s.display_params:
         entries.extend(model.format_params())
     if s.metrics:
-        if data_samplings is None:
+        if y_samplings is None:
             raise ValueError(
-                "FitPlotStyle.metrics requested but data_samplings=None; pass "
+                "FitPlotStyle.metrics requested but y_values=None; pass "
                 "the fitted data samplings to plot_fit_result()."
             )
-        data_samplings = tuple(data_samplings)
-        if len(data_samplings) != len(x_samplings):
-            raise ValueError(
-                "data_samplings length must match x_values length when metrics are requested"
-            )
-        data_stats = SamplingStats(data_samplings)
         x_arr = np.array([x.full_sample_value for x in x_samplings])
-        entries.extend(
-            model.format_metrics(
-                data_stats,
-                x_arr,
-                s.metrics,
-            )
-        )
+        entries.extend(model.format_metrics(SamplingStats(y_samplings), x_arr, s.metrics))
 
     if not entries:
         return
 
-    anchor = _ANNOTATION_ANCHORS.get(s.annotation_loc, _ANNOTATION_ANCHORS["upper right"])
-    x, y, ha, va = anchor
-    bbox = s.annotation_bbox
-    if bbox is None:
-        bbox = {
-            "boxstyle": "round,pad=0.4",
-            "facecolor": "white",
-            "edgecolor": "0.7",
-            "alpha": 0.85,
-        }
-    ax.text(
+    x, y, ha, va = _ANNOTATION_ANCHORS.get(s.annotation_loc, _ANNOTATION_ANCHORS["upper right"])
+    native = _annotation_box(axes.backend)
+    native.update(s.annotation_kwargs)
+    axes.text(
         x,
         y,
         "\n".join(entries),
-        transform=ax.transAxes,
+        coords="axes",
         ha=ha,
         va=va,
         fontsize=s.annotation_fontsize,
-        bbox=bbox,
-        zorder=20,
+        native=native or None,
     )
+
+
+def _annotation_box(backend: str) -> dict[str, Any]:
+    """A light framed box behind the annotation, in the backend's own terms."""
+    if backend == "matplotlib":
+        return {
+            "bbox": {
+                "boxstyle": "round,pad=0.4",
+                "facecolor": "white",
+                "edgecolor": "0.7",
+                "alpha": 0.85,
+            },
+            "zorder": 20,
+        }
+    if backend == "plotly":
+        return {"bgcolor": "rgba(255,255,255,0.85)", "bordercolor": "#b3b3b3", "borderpad": 4}
+    return {}
 
 
 def _x_latex_from_samplings(x_samplings: list[SigmondSampling]) -> str | None:
