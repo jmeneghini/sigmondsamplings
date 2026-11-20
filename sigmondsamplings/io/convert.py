@@ -22,8 +22,24 @@ def convert_to_hdf5(
     output_file: str,
     in_group: str | None = None,
     out_group: str = DEFAULT_GROUP,
+    ni_yml: str | None = None,
 ) -> Path:
-    """Convert a Sigmond file to HDF5 format using SigmondWriter."""
+    """Convert a Sigmond file to HDF5 format using SigmondWriter.
+
+    A PyCalQ ``fit_spectrum_levels`` HDF5 file is detected and read with
+    :func:`~sigmondsamplings.io.pycalq.read_pycalq_levels`; there ``in_group``
+    selects the channel group and ``ni_yml`` supplies the NI assignments.
+    """
+    from .pycalq import convert_pycalq_levels, is_pycalq_levels_file
+
+    if input_file.lower().endswith(".hdf5") and is_pycalq_levels_file(input_file):
+        logger.info(f"Converting PyCalQ levels file {input_file} to HDF5 format...")
+        return convert_pycalq_levels(
+            input_file, output_file, ni_yml=ni_yml, channel=in_group,
+            out_group=out_group, overwrite=True,
+        )
+    if ni_yml is not None:
+        raise ValueError("ni_yml applies only to PyCalQ fit_spectrum_levels files")
 
     writer = SigmondWriter()
 

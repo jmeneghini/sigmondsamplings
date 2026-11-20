@@ -27,12 +27,28 @@ def convert(
     in_group: str | None = in_group_option(),
     out_group: str = out_group_option(),
     overwrite: bool = overwrite_option(),
+    ni_yml: Path | None = typer.Option(
+        None,
+        "--ni-yml",
+        help="PyCalQ levels input only: YAML with the non_interacting_levels assignments "
+        "(needed for dElab/dEcm levels).",
+    ),
 ) -> None:
-    """Convert a Sigmond file to HDF5, preserving samplings vs bins."""
+    """Convert a Sigmond file to HDF5, preserving samplings vs bins.
+
+    PyCalQ fit_spectrum_levels files are detected automatically; for them
+    --in-group picks the channel group (e.g. isosinglet_S0) when there are several.
+    """
     require_input(file)
     guard_output(file, output, overwrite)
     try:
-        result = convert_to_hdf5(str(file), str(output), in_group=in_group, out_group=out_group)
+        result = convert_to_hdf5(
+            str(file),
+            str(output),
+            in_group=in_group,
+            out_group=out_group,
+            ni_yml=str(ni_yml) if ni_yml else None,
+        )
     except Exception as exc:
         raise typer.BadParameter(str(exc)) from exc
     typer.echo(f"Converted {file} -> {result}")
