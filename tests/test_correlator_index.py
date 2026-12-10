@@ -94,12 +94,12 @@ def test_correlator_infos_parse_lazily_and_tolerate_bad_names():
     assert info.time == 3 and info.sink == OPS[0] and info.hermitian and not info.subtract_vev
     assert info.irrep == "A1um" and info.psq == 0 and info.obs_kind == "correlator"
     bad = CorrelatorObsInfo(BAD_KEY)
-    assert bad.key is None and bad.time is None and "operator" in str(bad.key_error)
+    assert bad.native_key is None and bad.time is None and "operator" in str(bad.key_error)
     built = CorrelatorObsInfo(key=ckey(1, 0, 7))
     assert built._name is None and built.name == ckey(1, 0, 7).to_sigmond()
     renamed = built.copy()
     renamed.name = built.name + "_x"
-    assert renamed.key is None and built.key == ckey(1, 0, 7)
+    assert renamed.native_key is None and built.native_key == ckey(1, 0, 7)
     vinfo = VEVObsInfo(key=VEVInfo(OPS[2]))
     assert vinfo.operator == OPS[2] and vinfo.obs_kind == "vev"
 
@@ -193,7 +193,7 @@ def test_file_keys_that_do_not_parse_still_load(tmp_path):
     loader = SigmondLoader(str(path))
     infos = [o.observable_info for o in loader.observables]
     assert all(isinstance(i, CorrelatorObsInfo) for i in infos)
-    assert sorted(i.key is None for i in infos) == [False, True]
+    assert sorted(i.native_key is None for i in infos) == [False, True]
     with pytest.warns(UserWarning, match="did not parse"):
         index = loader.correlators
     assert len(index) == 1 and "unknown irrep" in index.unparsed[0][1]

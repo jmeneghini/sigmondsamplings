@@ -10,6 +10,7 @@ mutated in place. All write paths build dataset keys through
 import logging
 import os
 import shutil
+import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ import h5py
 import numpy as np
 
 from ..bins import SigmondBins
+from ..identity import ARTIFACT_ATTR
 from ..sampling import EnsembleInfo, ObservableInfo, SamplingInfo, SigmondSampling
 from . import obsmeta
 from .loader import (
@@ -410,6 +412,9 @@ class SigmondWriter:
         config.initial_size = config.max_size = _WRITE_MDC_BYTES
         config.decr_mode = 0  # H5C_decr__off: adaptive decrement would shrink it again
         hdf5_file.id.set_mdc_config(config)
+        # A new revision ID on every write: import estimate refs hash it, so a
+        # record rewritten in place can never keep the ref of its old samples.
+        hdf5_file.attrs[ARTIFACT_ATTR] = str(uuid.uuid4())
         return hdf5_file
 
     @staticmethod

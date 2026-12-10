@@ -53,8 +53,14 @@ class _KeyedObsInfo(ObservableInfo):
         ensemble_info: EnsembleInfo = INDEP_ENSEMBLE,
         latex_str: str | None = None,
         *,
+        native_key: CorrelatorAtTimeInfo | VEVInfo | None = None,
         key: CorrelatorAtTimeInfo | VEVInfo | None = None,
     ):
+        if key is not None:
+            if native_key is not None and native_key != key:
+                raise ValueError("give native_key or key, not both")
+            native_key = key
+        key = native_key
         if name is None and key is None:
             raise ValueError("give a name or a key")
         if key is not None and not isinstance(key, self._key_type):
@@ -92,8 +98,11 @@ class _KeyedObsInfo(ObservableInfo):
             self._sink_rotation = self._source_rotation = None
 
     @property
-    def key(self) -> CorrelatorAtTimeInfo | VEVInfo | None:
-        """The parsed key, or ``None`` if the name is not a valid key."""
+    def native_key(self) -> CorrelatorAtTimeInfo | VEVInfo | None:
+        """The parsed native Sigmond key, or ``None`` if the name is not a valid key.
+
+        ``.key`` is the observable key (see :attr:`ObservableInfo.key`).
+        """
         if self._key is None and self._key_error is None:
             try:
                 key = parse_key(self._name)
@@ -107,25 +116,25 @@ class _KeyedObsInfo(ObservableInfo):
     @property
     def key_error(self) -> Exception | None:
         """Why the name did not parse (``None`` if it did)."""
-        _ = self.key
+        _ = self.native_key
         return self._key_error
 
     @classmethod
     def from_attrs(cls, base: ObservableInfo, attrs) -> _KeyedObsInfo:
         result = cls(base.name, base.index, base.op_type, base.re_im, base.ensemble_info)
         annotated = sector_from_attrs(attrs)
-        if result.key is not None and annotated != SectorInfo() and annotated != result.sector_info:
+        if result.native_key is not None and annotated != SectorInfo() and annotated != result.sector_info:
             raise ValueError("Sector annotation contradicts native key")
         if attrs.get("latex_str") is not None:
             result.latex_str = attrs["latex_str"]
         return result
 
     def _get(self, fn):
-        key = self.key
+        key = self.native_key
         return None if key is None else fn(key)
 
     def __repr__(self) -> str:
-        key = self.key
+        key = self.native_key
         shown = str(key) if key is not None else self.name
         return f"{type(self).__name__}({shown!r}, ensemble='{self.ensemble_info}')"
 
@@ -163,7 +172,7 @@ class CorrelatorObsInfo(_KeyedObsInfo):
 
     @property
     def rot_idx(self):
-        if self.key is not None and self.sink == self.source and self.sink_rotation is not None and self.sink_rotation == self.source_rotation:
+        if self.native_key is not None and self.sink == self.source and self.sink_rotation is not None and self.sink_rotation == self.source_rotation:
             return self.sink_rotation.index
         return None
 
@@ -192,6 +201,9 @@ class CorrelatorObsInfo(_KeyedObsInfo):
 
     def __hash__(self):
         return hash((super().__hash__(), self.sink_rotation, self.source_rotation))
+
+    def _key_fields(self) -> tuple:
+        return super()._key_fields() + (self.sink_rotation, self.source_rotation)
 
     @property
     def sink(self) -> Operator | None:
@@ -244,7 +256,7 @@ class CorrelatorObsInfo(_KeyedObsInfo):
     def latex_str(self) -> str:
         if self._latex_str is not None:
             return self._latex_str
-        key = self.key
+        key = self.native_key
         if key is None:
             return super().latex_str
         from ..labels import correlator_label
@@ -274,7 +286,7 @@ class VEVObsInfo(_KeyedObsInfo):
     def latex_str(self) -> str:
         if self._latex_str is not None:
             return self._latex_str
-        key = self.key
+        key = self.native_key
         if key is None:
             return super().latex_str
         return rf"\langle {key.operator.latex_str} \rangle"
@@ -302,7 +314,7 @@ def key_of(info: ObservableInfo) -> CorrelatorAtTimeInfo | VEVInfo | None:
     not parse (keyed infos report that through ``key_error`` instead).
     """
     if isinstance(info, _KeyedObsInfo):
-        return info.key
+        return info.native_key
     name = info.name
     if isinstance(name, str) and key_tag(name) in _BY_TAG:
         return parse_key(name)

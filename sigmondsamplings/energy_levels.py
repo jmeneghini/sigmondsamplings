@@ -681,6 +681,11 @@ class EnergyObsInfo(ObservableInfo):
 
     is_energy = True
 
+    _IDENTITY_ATTRS = ObservableInfo._IDENTITY_ATTRS | frozenset(
+        ("energy_type", "hadron", "ni_particles", "particles", "non_interacting",
+         "level_index", "ref_particle", "rot_idx")
+    )
+
     _repr_fields = ("energy_type", "level_index", "ref_particle", "hadron", "ni_particles", "non_interacting")
 
     def __init__(
@@ -1069,6 +1074,18 @@ class EnergyObsInfo(ObservableInfo):
             and self.level_index == other.level_index
             and self.ref_particle == other.ref_particle
             and self.rot_idx == other.rot_idx
+        )
+
+    def _key_fields(self) -> tuple:
+        return super()._key_fields() + (
+            self.energy_type,
+            self.hadron,
+            self.ni_particles,
+            self.non_interacting,
+            self.is_single_hadron,
+            self.level_index,
+            self.ref_particle,
+            self.rot_idx,
         )
 
     def __hash__(self):

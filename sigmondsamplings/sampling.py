@@ -63,9 +63,6 @@ class SigmondSampling(SigmondData):
         return cls(data, observable_info, sampling_info, is_complex=is_complex)
 
 
-    def _kind_key(self) -> tuple:
-        return (self.observable_info, self.sampling_info, self.is_complex)
-
     @property
     def num_resamplings(self) -> int:
         return int(self.data.shape[-1]) - 1

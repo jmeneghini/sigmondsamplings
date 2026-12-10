@@ -186,9 +186,6 @@ class SigmondBins(SigmondData):
     # SigmondData hooks
     # ------------------------------------------------------------------
 
-    def _kind_key(self) -> tuple:
-        return (self.observable_info, self.num_bins, self.is_complex)
-
     @property
     def _sample_length(self) -> int:
         return self.num_bins

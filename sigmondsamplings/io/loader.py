@@ -21,12 +21,15 @@ import numpy as np
 from ..bins import SigmondBins
 from ..correlators.observables import observable_info_for
 from ..ensemble_collection import MultiEnsembleCollection, SingleEnsembleCollection
+from ..identity import artifact_fingerprint, import_ref
 from ..info import EnsembleInfo, KnownEnsembles, ObservableInfo, SamplingInfo, SectorInfo, obs_kind_class
 from ..lazy import (
     HDF5ObservableRecord,
     LazySigmondBins,
     LazySigmondSampling,
     _FileRef,
+    native_record,
+    record_import_ref,
 )
 from ..sampling import SigmondSampling
 from . import obsmeta
@@ -246,7 +249,7 @@ class SigmondLoader:
         ensemble_info, sampling_info, parsed = self._read_hdf5_values(filename, group)
         self._check_file_kind(filename, "samplings", sampling_info)
         samplings_list = self._build_samplings_list(
-            [p[0] for p in parsed], [p[1] for p in parsed], sampling_info
+            [p[0] for p in parsed], [p[1] for p in parsed], sampling_info, source=(filename, group)
         )
         return SingleEnsembleCollection(samplings_list)
 
@@ -259,7 +262,9 @@ class SigmondLoader:
         """
         ensemble_info, sampling_info, parsed = self._read_hdf5_values(filename, group)
         self._check_file_kind(filename, "bins", sampling_info)
-        bins_list = self._build_bins_list([p[0] for p in parsed], [p[1] for p in parsed])
+        bins_list = self._build_bins_list(
+            [p[0] for p in parsed], [p[1] for p in parsed], source=(filename, group)
+        )
         return SingleEnsembleCollection(bins_list)
 
     @staticmethod
@@ -471,7 +476,13 @@ class SigmondLoader:
         records = self._group_records(file_ref, named_infos, sampling_info, file_kind)
 
         factory = LazySigmondBins if file_kind == "bins" else LazySigmondSampling
-        return SingleEnsembleCollection([factory(r) for r in records])
+        fingerprint = artifact_fingerprint(filename)
+        observables = []
+        for record in records:
+            obs = factory(record)
+            obs.__dict__["_estimate"] = record_import_ref(record, fingerprint)
+            observables.append(obs)
+        return SingleEnsembleCollection(observables)
 
     def _check_sigmond_query(self):
         """Check if sigmond_query is available."""
@@ -653,10 +664,12 @@ class SigmondLoader:
 
         if sampling_info is None:
             # Bins file: no resampling metadata, raw bins per record
-            bins_list = self._build_bins_list(observable_infos, all_data)
+            bins_list = self._build_bins_list(observable_infos, all_data, source=(filename, None))
             return SingleEnsembleCollection(bins_list)
 
-        samplings_list = self._build_samplings_list(observable_infos, all_data, sampling_info)
+        samplings_list = self._build_samplings_list(
+            observable_infos, all_data, sampling_info, source=(filename, None)
+        )
         return SingleEnsembleCollection(samplings_list)
 
     @staticmethod
@@ -912,6 +925,7 @@ class SigmondLoader:
         observable_infos: list[ObservableInfo],
         all_data: list[np.ndarray],
         factory,
+        source: tuple[str, str | None] | None = None,
     ) -> list:
         """
         Group parsed records by (name, index) and build one observable per group.
@@ -919,6 +933,9 @@ class SigmondLoader:
         Records split into separate Re/Im parts are fused into a single complex
         observable; a lone part stays as-is. ``factory(data, obs_info, is_complex)``
         constructs the concrete object (SigmondSampling or SigmondBins).
+
+        ``source`` is the ``(filename, group)`` read; each observable then carries
+        an import estimate ref from the file's fingerprint and its native record.
         """
         if len(all_data) != len(observable_infos):
             raise ValueError("Mismatch between number of observables in header and data records.")
@@ -927,6 +944,7 @@ class SigmondLoader:
         for i, obs_info in enumerate(observable_infos):
             grouped.setdefault((obs_info.name, obs_info.index), {})[obs_info.re_im] = (obs_info, i)
 
+        fingerprint = None if source is None else artifact_fingerprint(source[0])
         result = []
         for parts in grouped.values():
             if "re" in parts and "im" in parts:
@@ -939,7 +957,12 @@ class SigmondLoader:
                 data = np.asarray(all_data[idx])
                 is_complex = np.iscomplexobj(data)
 
-            result.append(factory(data, obs_info, is_complex))
+            obs = factory(data, obs_info, is_complex)
+            if fingerprint is not None:
+                obs.__dict__["_estimate"] = import_ref(
+                    fingerprint, source[1], native_record(obs_info, parts)
+                )
+            result.append(obs)
 
         return result
 
@@ -947,12 +970,14 @@ class SigmondLoader:
         self,
         observable_infos: list[ObservableInfo],
         all_data: list[np.ndarray],
+        source: tuple[str, str | None] | None = None,
     ) -> list[SigmondBins]:
         """Build ``SigmondBins`` from parsed records, fusing Re/Im pairs into complex bins."""
         return self._fuse_re_im(
             observable_infos,
             all_data,
             lambda data, info, is_complex: SigmondBins(data, info, is_complex=is_complex),
+            source,
         )
 
     def _build_samplings_list(
@@ -960,6 +985,7 @@ class SigmondLoader:
         observable_infos: list[ObservableInfo],
         all_data: list[np.ndarray],
         sampling_info: SamplingInfo,
+        source: tuple[str, str | None] | None = None,
     ) -> list[SigmondSampling]:
         """Build ``SigmondSampling`` from parsed records, fusing Re/Im pairs into complex samplings."""
         return self._fuse_re_im(
@@ -968,6 +994,7 @@ class SigmondLoader:
             lambda data, info, is_complex: SigmondSampling(
                 data, info, sampling_info, is_complex=is_complex
             ),
+            source,
         )
 
     def get_file_info(

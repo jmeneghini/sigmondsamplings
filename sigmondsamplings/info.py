@@ -13,6 +13,8 @@ from numbers import Integral
 from pathlib import Path
 from typing import Any
 
+from .identity import EnsembleKey, InfoKey, NamedKey, ObservableKey, warn_snapshot_edit
+
 logger = logging.getLogger(__name__)
 
 # Accepted spellings for the fields of an ensemble description, whether it
@@ -471,17 +473,22 @@ class EnsembleInfo:
                 # Skip unhashable values (e.g., lists, dicts)
                 pass
 
+        # Only fields that __eq__ compares: equal descriptions must hash equal.
         return hash(
             (
                 self.name,
                 self.num_measurements,
                 self.num_bins,
-                self.spatial_extent,
-                self.temporal_extent,
-                self.num_streams,
                 frozenset(hashable_tweaks),
             )
         )
+
+    @property
+    def key(self) -> "EnsembleKey":
+        """The canonical :class:`~sigmondsamplings.identity.EnsembleKey` (the ensemble ID)."""
+        from .identity import EnsembleKey
+
+        return EnsembleKey.of(self.name)
 
     def __repr__(self):
         return f"EnsembleInfo('{self.name}', Nmeas = {self.num_measurements}, Nbins = {self.num_bins}, L = {self.spatial_extent}, T = {self.temporal_extent})"
@@ -645,6 +652,46 @@ class ObservableInfo:
 
     is_single_hadron = False
     """bool: Whether this observable is a single hadron energy level."""
+
+    _IDENTITY_ATTRS: frozenset[str] = frozenset()  # set below, once SectorInfo exists
+    """frozenset[str]: Attributes whose assignment changes :attr:`key`.
+
+    Assigning one from user code warns (:class:`SnapshotEditWarning`); use
+    ``SigmondData.reinterpret`` or ``named`` instead. Subclasses extend it.
+    """
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in self._IDENTITY_ATTRS:
+            warn_snapshot_edit(
+                f"setting {type(self).__name__}.{name} in place changes the observable's key; "
+                "use SigmondData.reinterpret(...) or .named(...), which return new snapshots"
+            )
+        elif name == "ensemble_info":
+            old = self.__dict__.get("ensemble_info")
+            if old is not None and getattr(old, "name", None) != getattr(value, "name", None):
+                warn_snapshot_edit(
+                    f"setting {type(self).__name__}.ensemble_info to another ensemble changes "
+                    "the observable's key; use SigmondData.reinterpret(ensemble_info=...)"
+                )
+        object.__setattr__(self, name, value)
+
+    @property
+    def key(self) -> ObservableKey:
+        """The immutable, hashable :class:`~sigmondsamplings.identity.ObservableKey`.
+
+        Holds the ensemble ID rather than its description, so rebinned copies of
+        one quantity share a key. A plain info gives a ``NamedKey``; other info
+        classes give an ``InfoKey`` over their identity fields until their typed
+        keys land.
+        """
+        ensemble = EnsembleKey.of(self.ensemble_info)
+        if type(self) is ObservableInfo:
+            return NamedKey(ensemble, self.name, self.index, self.re_im, self.op_type, self.sector_info)
+        return InfoKey(ensemble, type(self).__name__, self._key_fields(), label=str(self))
+
+    def _key_fields(self) -> tuple:
+        """Identity fields other than the ensemble; must agree with ``__eq__``."""
+        return (self.name, self.index, self.op_type, self.re_im, self.sector_info)
 
     def __init__(
         self,
@@ -1090,3 +1137,7 @@ def _sector_facet(name):
 for _field in fields(SectorInfo):
     setattr(ObservableInfo, _field.name, _sector_facet(_field.name))
 ObservableInfo.strangeness = _sector_facet("S")
+ObservableInfo._IDENTITY_ATTRS = frozenset(
+    ("name", "index", "op_type", "re_im", "sector_info", "strangeness",
+     *(_field.name for _field in fields(SectorInfo)))
+)

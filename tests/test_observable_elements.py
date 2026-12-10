@@ -124,7 +124,7 @@ def test_rotation_bindings_persist_on_raw_native_keys(tmp_path):
     path = tmp_path / "native_rotated.hdf5"
     SigmondWriter(create_backups=False).write_hdf5(str(path), [raw], group="g")
     restored = SigmondLoader(str(path)).observables[0].observable_info
-    assert restored == info and restored.key == info.key
+    assert restored == info and restored.native_key == info.native_key and restored.key == info.key
     assert restored.sink_rotation == RotationBinding(p.identifier, 1)
     assert restored.source_rotation == RotationBinding(p.identifier, 2)
 
@@ -428,7 +428,7 @@ def test_opaque_or_renamed_native_keys_do_not_claim_a_rotated_diagonal():
     assert info.rot_idx == 0
     unknown = info.name.replace("A1g_1", "A9_1")
     opaque = CorrelatorObsInfo(unknown, sink_rotation=binding, source_rotation=binding)
-    assert opaque.key is None and opaque.rot_idx is None
+    assert opaque.native_key is None and opaque.rot_idx is None
     info.name = unknown
     assert info.sink_rotation is None and info.source_rotation is None and info.rot_idx is None
 

@@ -95,6 +95,19 @@ def observable_record(info):
                 ensemble=ensemble_record(info.ensemble_info), metadata=attrs)
 
 
+def _ensemble_free(record, ensemble):
+    """``record`` with its top-level context ensemble description replaced by the ID.
+
+    Observable keys carry the ensemble ID, never its binning or extents. Operand
+    records nested inside a derivation still embed descriptions until the typed
+    derived keys replace them.
+    """
+    context = dict(record.get("context", {}))
+    if "ensemble" in context:
+        context["ensemble"] = ensemble.name
+    return dict(record, context=context)
+
+
 def _nonnegative(value, name):
     if isinstance(value, bool) or not isinstance(value, Integral) or value < 0:
         raise ValueError(f"{name} must be a nonnegative integer")
@@ -423,6 +436,9 @@ class AtObsInfo(ObservableInfo):
     def latex_str(self, value):
         self._latex_str = value
 
+    def _key_fields(self):
+        return (identity_json(_ensemble_free(self.identity_record, self.ensemble_info)),)
+
     def __eq__(self, other):
         return isinstance(other, AtObsInfo) and identity_json(self.identity_record) == identity_json(other.identity_record)
 
@@ -506,7 +522,7 @@ def source_elements(data):
             cell_context = identity_json(dict(index=info.index, op_type=info.op_type, re_im=info.re_im,
                                              ensemble=ensemble_record(info.ensemble_info)))
             if isinstance(info, CorrelatorObsInfo):
-                if info.key is None:
+                if info.native_key is None:
                     raise ValueError(f"cannot establish source from opaque correlator key: {info.key_error}")
                 source = CorrelatorSource(info.element, info.hermitian, info.subtract_vev, info.re_im,
                                           info.sink_rotation, info.source_rotation)

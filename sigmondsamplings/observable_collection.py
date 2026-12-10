@@ -17,6 +17,8 @@ from typing import (
 import lazy_loader as lazy
 import numpy as np
 
+from .data import SigmondData
+from .identity import duplicate_key_error
 from .sampling import SigmondSampling
 
 # ``pandas`` is only needed by ``to_dataframe``; defer it via lazy_loader so the
@@ -27,12 +29,25 @@ PANDAS_AVAILABLE = importlib.util.find_spec("pandas") is not None
 pd = lazy.load("pandas")
 
 if TYPE_CHECKING:
-    from .data import SigmondData
     from .stats import SamplingStats
 
     CollectionItem: TypeAlias = SigmondData
 else:
     CollectionItem: TypeAlias = Any
+
+
+
+def _by_key(items: Sequence[CollectionItem], values: Sequence[Any]) -> dict:
+    """``{item.key: value}``, raising on a duplicate key with the competing estimates."""
+    out: dict = {}
+    for item, value in zip(items, values):
+        key = item.key
+        if key in out:
+            competing = [i.estimate for i in items if i.key == key]
+            raise duplicate_key_error(key, competing)
+        out[key] = value
+    return out
+
 
 # TypeVar for fluent interface
 T = TypeVar("T", bound="ObservableCollection")
@@ -300,10 +315,7 @@ class AttributeAccessor:
 
                 # Format return based on preference
                 if self._collection.return_type == "dict":
-                    return {
-                        item.observable_info: res
-                        for item, res in zip(self._collection._data, results)
-                    }
+                    return _by_key(self._collection._data, results)
                 return results
 
             return method_proxy
@@ -312,7 +324,7 @@ class AttributeAccessor:
         values = [getattr(self._extractor(item), name) for item in self._collection._data]
 
         if self._collection.return_type == "dict":
-            return {item.observable_info: val for item, val in zip(self._collection._data, values)}
+            return _by_key(self._collection._data, values)
         if self._collection.return_type == "numpy":
             if values and self._is_numeric_value(values[0]):
                 arr = np.asarray(values)
@@ -333,14 +345,17 @@ class ObservableCollection(PandasExportMixin):
 
     def __init__(self, data: Iterable[CollectionItem], return_type: ReturnType = "numpy"):
         """
-        Initialize ObservableCollection with deduplication.
+        Initialize ObservableCollection, preserving order and every occurrence.
+
+        Two estimates of one quantity (same key, different estimate refs) are
+        both kept; so is the same object passed twice. :meth:`to_dict` and
+        native export reject a duplicate key, naming the competing estimates.
 
         Args:
             data: List of SigmondSampling objects
             return_type: Return type for attribute access - 'dict', 'list', or 'numpy'
         """
-        # Deduplicate while preserving order
-        self._data = list(dict.fromkeys(data))
+        self._data = list(data)
         if any(getattr(item, "ndim", 0) for item in self._data):
             raise TypeError(
                 "collections hold single observables; call .to_collection() on an N-D array"
@@ -1257,8 +1272,13 @@ class ObservableCollection(PandasExportMixin):
         return self._data[:]
 
     def to_dict(self) -> dict:
-        """Return dictionary mapping ObsInfo to SigmondSampling."""
-        return {samp.observable_info: samp for samp in self._data}
+        """Return a dictionary mapping each observable key to its observable.
+
+        Keys are :class:`~sigmondsamplings.identity.ObservableKey` values, whose
+        ``str`` is the native ``name index`` spelling. Raises ``ValueError`` if
+        two rows share a key, naming their estimates.
+        """
+        return _by_key(self._data, self._data)
 
     def to_numpy(self) -> "np.ndarray":
         """Return NumPy array of data values.
@@ -1404,12 +1424,15 @@ class ObservableCollection(PandasExportMixin):
         """
         Check if a SigmondSampling or ObsInfo exists in collection.
         """
+        from .identity import ObservableKey
         from .sampling import ObservableInfo
 
-        if isinstance(item, SigmondSampling):
+        if isinstance(item, SigmondData):
             return item in self._data
         elif isinstance(item, ObservableInfo):
             return any(samp.observable_info == item for samp in self._data)
+        elif isinstance(item, ObservableKey):
+            return any(samp.key == item for samp in self._data)
         else:
             return False
 
@@ -1427,14 +1450,9 @@ class ObservableCollection(PandasExportMixin):
                 f"'{type(self).__name__}' and '{type(other).__name__}'"
             )
 
-        # "other" wins: include all of other first, then add only self items not present in other
-        other_data = other._data
-        other_keys = {s.observable_info for s in other_data}
-
-        out_data = list(other_data)  # copy; don't mutate other._data
-        out_data.extend(s for s in self._data if s.observable_info not in other_keys)
-
-        return self.__class__(out_data, return_type=self._return_type)
+        # Concatenate, keeping both operands' occurrences in order. An overlap
+        # surfaces as a duplicate key on export rather than silently replacing rows.
+        return self.__class__([*self._data, *other._data], return_type=self._return_type)
 
     def __sub__(self: T, other: "ObservableCollection") -> T:
         if not isinstance(other, ObservableCollection):
@@ -1443,7 +1461,8 @@ class ObservableCollection(PandasExportMixin):
                 f"'{type(self).__name__}' and '{type(other).__name__}'"
             )
 
-        other_keys = {s.observable_info for s in other._data}
-        out_data = [s for s in self._data if s.observable_info not in other_keys]
+        # Remove rows whose (key, estimate) pair appears in other.
+        other_rows = set(other._data)
+        out_data = [s for s in self._data if s not in other_rows]
 
         return self.__class__(out_data, return_type=self._return_type)

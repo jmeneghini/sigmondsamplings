@@ -11,7 +11,7 @@ import numpy as np
 
 from .info import INDEP_ENSEMBLE, ObservableInfo, SectorInfo, register_obs_kind
 from .metadata import (
-    VERSION, AtObsInfo, CorrelatorSource, _json, _version, ensemble_record,
+    VERSION, AtObsInfo, CorrelatorSource, _ensemble_free, _json, _version, ensemble_record,
     generated_name, identity_json, observable_record,
 )
 
@@ -173,6 +173,9 @@ class DerivedObsInfo(ObservableInfo):
             raise ValueError("Derived storage name or identity record contradicts metadata")
         return result
 
+    def _key_fields(self):
+        return (identity_json(_ensemble_free(self.identity_record, self.ensemble_info)),)
+
     def __eq__(self, other):
         return isinstance(other, DerivedObsInfo) and identity_json(self.identity_record) == identity_json(other.identity_record)
 
@@ -197,7 +200,7 @@ def arithmetic_info(operation, inputs):
                 record = dict(element=item.element.to_record(), context=dict(index=item.index,
                               re_im=item.re_im, op_type=item.op_type, ensemble=ensemble_record(item.ensemble_info)))
                 label = item._latex_str if item._latex_str is not None else item.element.latex_str
-            elif at_time and getattr(item, "key", None) is not None and hasattr(item, "hermitian"):
+            elif at_time and getattr(item, "native_key", None) is not None and hasattr(item, "hermitian"):
                 source = CorrelatorSource(item.element, item.hermitian, item.subtract_vev,
                                          item.re_im, item.sink_rotation, item.source_rotation)
                 record = dict(element=source.to_record(), context=dict(index=item.index,

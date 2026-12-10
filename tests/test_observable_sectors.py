@@ -112,7 +112,7 @@ def test_keyed_sectors_remain_read_only_and_preserve_both_channels():
     assert corr.sink_channel == OPS[0].channel
     assert corr.source_channel == OPS[1].channel
     corr.name = corr.name.replace("A1um_1", "A9_1")
-    assert corr.key is None and corr.key_error is not None
+    assert corr.native_key is None and corr.key_error is not None
     assert corr.sector_info == SectorInfo() and corr.irrep is None
 
 
@@ -153,7 +153,7 @@ def test_sectors_round_trip_in_ss_hdf5(tmp_path, kind, lazy):
     assert restored.observable_info.sector_info == info.sector_info
     np.testing.assert_array_equal(restored.data, original.data)
     if kind == "opaque":
-        assert restored.observable_info.key is None and restored.observable_info.key_error is not None
+        assert restored.observable_info.native_key is None and restored.observable_info.key_error is not None
     if kind in ("ordinary", "energy", "single_hadron"):
         attrs = info.to_attrs()
         assert attrs["sector_info"] == SECTOR.to_dict()
@@ -211,7 +211,7 @@ def test_native_keys_without_ss_annotations_keep_physics_and_flags(tmp_path):
     with h5py.File(path, "a") as file:
         del file["g/ObsMeta"]
     restored = SigmondLoader(str(path)).observables[0].observable_info
-    assert restored.key == key and restored.key.to_sigmond() == key.to_sigmond()
+    assert restored.native_key == key and restored.native_key.to_sigmond() == key.to_sigmond()
     assert restored.hermitian is True and restored.subtract_vev == key.subtract_vev
     assert restored.sector_info == info.sector_info
     contradictory = info.to_attrs()

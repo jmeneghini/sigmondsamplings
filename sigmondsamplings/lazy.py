@@ -27,6 +27,8 @@ import h5py
 import numpy as np
 
 from .bins import SigmondBins
+from .data import SigmondData
+from .identity import EstimateRef, artifact_fingerprint, import_ref, warn_snapshot_edit
 from .info import ObservableInfo, SamplingInfo
 from .sampling import SigmondSampling
 
@@ -84,6 +86,25 @@ class HDF5ObservableRecord:
         if shape is None:
             raise ValueError("Record has neither a real nor an imaginary dataset")
         return int(shape[0])
+
+
+def native_record(info: ObservableInfo, components) -> dict:
+    """The native record identity an import ref hashes (before the step-2 codec).
+
+    ``components`` names the stored parts (``"re"``, ``"im"``) fused into the
+    observable.
+    """
+    return dict(name=info.name, index=info.index, op_type=info.op_type,
+                components=sorted(components))
+
+
+def record_import_ref(record: HDF5ObservableRecord, fingerprint=None) -> EstimateRef:
+    """The import ref of a lazy record, from its file's fingerprint and native key."""
+    if fingerprint is None:
+        fingerprint = artifact_fingerprint(record.file.filename)
+    components = [c for c, n in (("re", record.real_name), ("im", record.imag_name)) if n is not None]
+    group = record.file.values_group.rsplit("/Values", 1)[0]
+    return import_ref(fingerprint, group, native_record(record.observable_info, components))
 
 
 def _read_from_group(group: h5py.Group, record: HDF5ObservableRecord) -> np.ndarray:
@@ -197,8 +218,16 @@ class LazyDataMixin:
 
     @data.setter
     def data(self, value: np.ndarray) -> None:
-        # Materializing assignments (e.g. from in-place transforms) still work.
+        # Materializing assignments (e.g. from in-place transforms) still work,
+        # with the same deprecation and new estimate as an eager assignment.
+        warn_snapshot_edit(
+            f"assigning {type(self).__name__}.data in place is deprecated; "
+            "use .with_data(samples), which returns a new snapshot"
+        )
         self._data_cache = value
+        self.__dict__.pop("_estimate", None)
+        # The samples no longer come from the record: derive the ref from them.
+        self.__dict__["_estimate"] = SigmondData.estimate.fget(self)
 
     def _coerce_and_validate(self, arr: np.ndarray) -> np.ndarray:
         arr = np.asarray(arr)
@@ -209,6 +238,14 @@ class LazyDataMixin:
                 f"{type(self).__name__} data must have at least {self._min_data_len} element(s)"
             )
         return arr.astype(complex) if self.is_complex else arr.astype(float)
+
+    @property
+    def estimate(self) -> EstimateRef:
+        """The import ref of the backing record; never reads samples."""
+        ref = self.__dict__.get("_estimate")
+        if ref is None:
+            ref = self.__dict__["_estimate"] = record_import_ref(self._record)
+        return ref
 
     @property
     def is_materialized(self) -> bool:
@@ -222,7 +259,9 @@ class LazyDataMixin:
 
     def copy(self):
         """Materialize, then return a plain *eager* copy (never a lazy clone)."""
-        return self.materialize()._eager().copy()
+        eager = self.materialize()._eager().copy()
+        eager.__dict__["_estimate"] = self.estimate
+        return eager
 
 
 class LazySigmondSampling(LazyDataMixin, SigmondSampling):

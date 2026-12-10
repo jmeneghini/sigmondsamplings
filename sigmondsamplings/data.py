@@ -33,6 +33,14 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 
 from .analysis import _Analyzer, analyzer_for
+from .identity import (
+    EstimateRef,
+    ObservableKey,
+    buffer_digest,
+    derived_ref,
+    samples_ref,
+    warn_snapshot_edit,
+)
 from .info import EnsembleInfo, ObservableInfo, SamplingInfo
 
 if TYPE_CHECKING:
@@ -71,13 +79,16 @@ class SigmondData:
     """Abstract base: a sample buffer of shape ``S + (N,)`` plus metadata.
 
     Subclasses set ``data``, ``observable_info``, ``sampling_info`` and
-    ``is_complex`` for a single observable, and implement :meth:`_kind_key`.
-    N-D instances additionally carry ``_dims``, ``_coords`` and ``_infos``; the
-    class-level defaults below describe a single observable, so 0-d objects
-    (including the lazy subclasses) never have to set them.
+    ``is_complex`` for a single observable. N-D instances additionally carry
+    ``_dims``, ``_coords`` and ``_infos``; the class-level defaults below
+    describe a single observable, so 0-d objects (including the lazy subclasses)
+    never have to set them.
+
+    Identity is the (:attr:`key`, :attr:`estimate`) pair: what quantity this is,
+    and which sampled output of it. Equality and hashing never read samples of a
+    lazy record; see :mod:`sigmondsamplings.identity`.
     """
 
-    data: np.ndarray
     observable_info: ObservableInfo
     sampling_info: SamplingInfo | None
     is_complex: bool
@@ -154,24 +165,103 @@ class SigmondData:
         )
 
     # ------------------------------------------------------------------
-    # Subclass hooks
+    # Samples and identity
     # ------------------------------------------------------------------
 
-    def _kind_key(self) -> tuple:
-        """Metadata key for the kind (must not read data)."""
-        raise NotImplementedError
+    @property
+    def data(self) -> np.ndarray:
+        """The sample buffer, sample axis last.
+
+        Assigning it from user code is deprecated (:class:`SnapshotEditWarning`):
+        use :meth:`with_data`, which returns a new snapshot. An assignment still
+        works during the warning period and derives a new :attr:`estimate` from
+        the new buffer. Writing into the buffer (``obs.data[i] = x``) is not
+        detected and leaves a stale estimate until buffers become read-only.
+        """
+        return self._data
+
+    @data.setter
+    def data(self, value: np.ndarray) -> None:
+        warn_snapshot_edit(
+            f"assigning {type(self).__name__}.data in place is deprecated; "
+            "use .with_data(samples), which returns a new snapshot"
+        )
+        self._data = value
+        self.__dict__.pop("_estimate", None)
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        # Pickles written before ``data`` became a property stored it directly.
+        state = dict(state)
+        if "data" in state and "_data" not in state:
+            state["_data"] = state.pop("data")
+        self.__dict__.update(state)
+
+    @property
+    def key(self) -> ObservableKey:
+        """The observable key: the scientific quantity, independent of binning.
+
+        For an N-D array this is the key of the array's own info; see :attr:`keys`.
+        """
+        return self.observable_info.key
+
+    @property
+    def keys(self) -> np.ndarray:
+        """Per-cell observable keys, an object array of shape ``S``."""
+        infos = self.infos
+        out = np.empty(infos.shape, dtype=object)
+        for idx in np.ndindex(infos.shape):
+            out[idx] = infos[idx].key
+        return out
+
+    @property
+    def estimate(self) -> EstimateRef:
+        """Which sampled output this is: an :class:`~sigmondsamplings.identity.EstimateRef`.
+
+        A record read from a file carries a ref derived from the file's
+        fingerprint and the record's native key, so two loads of an unchanged
+        file agree. Anything else derives its ref from its buffer, keys and
+        sample context, so a rerun reproduces it.
+        """
+        ref = self.__dict__.get("_estimate")
+        if ref is None:
+            ref = samples_ref(self._as_numpy(), self._key_record(), self._sample_context())
+            self.__dict__["_estimate"] = ref
+        return ref
+
+    def _key_record(self):
+        return tuple(self.keys.flat) if self._dims else self.key
+
+    def _sample_context(self) -> dict[str, Any]:
+        """The sample context that a buffer-derived ref covers (never samples)."""
+        ens = self.ensemble_info
+        sampling = self.sampling_info
+        return dict(
+            kind="bins" if sampling is None else "samplings",
+            sampling=None if sampling is None else dict(
+                method=sampling.method, num_resamplings=sampling.num_resamplings,
+                seed=sampling.seed, boot_skip=sampling.boot_skip, extra=sampling.extra_params),
+            ensemble=dict(
+                name=ens.name, num_measurements=ens.num_measurements, num_bins=ens.num_bins,
+                spatial_extent=ens.spatial_extent, temporal_extent=ens.temporal_extent,
+                num_streams=ens.num_streams, tweak_info=ens.tweak_info),
+            dims=self._dims,
+            coords={d: v.tolist() for d, v in self._coords.items()},
+        )
 
     def _identity_key(self) -> tuple:
-        """Metadata-only key used for ``__eq__``/``__hash__`` (must not read data)."""
+        """The (key(s), estimate) pair behind ``__eq__``/``__hash__``.
+
+        A lazy record's estimate comes from its file, so this never reads it.
+        """
         if not self._dims:
-            return self._kind_key()
+            return (self.key, self.estimate)
         labels = (
             self._dims,
             self.shape,
-            tuple(self._infos.flat),
+            tuple(self.keys.flat),
             tuple((d, tuple(v.tolist())) for d, v in self._coords.items()),
         )
-        return self._kind_key() + labels
+        return labels + (self.estimate,)
 
     def _as_numpy(self) -> np.ndarray:
         """The sample buffer as a concrete numpy array."""
@@ -423,12 +513,98 @@ class SigmondData:
         Return a metadata-only view with replaced observable info.
 
         The sample array (and, for lazy subclasses, the deferred read) is shared
-        with the original object.
+        with the original object. If the new info has the same key the estimate is
+        kept; otherwise the view is a reinterpretation with a new ref linked to
+        this one.
         """
         new = self.__class__.__new__(self.__class__)
         new.__dict__.update(self.__dict__)
         new.observable_info = observable_info
+        if observable_info.key != self.observable_info.key:
+            new.__dict__["_estimate"] = derived_ref(
+                "reinterpret", [self.estimate], dict(key=new._key_record()))
         return new
+
+    # ------------------------------------------------------------------
+    # Snapshot edits
+    # ------------------------------------------------------------------
+
+    def with_data(self, data) -> SigmondData:
+        """A new snapshot with the same key(s) and labels around a copy of ``data``.
+
+        ``data`` must have this object's buffer shape. Its estimate ref is derived
+        from the new buffer.
+        """
+        data = self._checked_buffer(data)
+        return self._new(data, self.observable_info.copy(), np.iscomplexobj(data))
+
+    def _checked_buffer(self, data) -> np.ndarray:
+        data = np.array(data, copy=True)
+        expected = self._as_numpy().shape
+        if data.shape != expected:
+            raise ValueError(f"data has shape {data.shape}, expected {expected}")
+        return data
+
+    def with_display(self, *, latex: str | None = None) -> SigmondData:
+        """A view with new presentation; key, estimate and samples are unchanged."""
+        info = self.observable_info.copy()
+        info.latex_str = latex
+        return self.with_observable_info(info)
+
+    def reinterpret(self, *, data=None, **fields) -> SigmondData:
+        """A new snapshot whose info has ``fields`` changed, giving a new key.
+
+        Pass ``data`` to replace the samples as well. The result's estimate ref is
+        derived from this one's, the new key and (if given) the new buffer, so it
+        stays linked to its input. Raises ``ValueError`` if the key would not
+        change; use :meth:`with_display` or :meth:`with_data` for that.
+
+            elab = delab.reinterpret(energy_type="elab", data=elab_samples)
+        """
+        self._require_scalar("reinterpret")
+        if not fields:
+            raise TypeError("reinterpret needs at least one field to change")
+        info = self.observable_info.copy()
+        for name, value in fields.items():
+            if not hasattr(info, name):
+                raise TypeError(f"{type(info).__name__} has no field {name!r}")
+            setattr(info, name, value)
+        if info.key == self.key:
+            raise ValueError(
+                f"reinterpret({', '.join(fields)}) leaves the key unchanged; "
+                "use with_display() or with_data()"
+            )
+        if data is None:
+            out = self._new(self._as_numpy().copy(), info, self.is_complex)
+            params = dict(key=info.key)
+        else:
+            data = self._checked_buffer(data)
+            out = self._new(data, info, np.iscomplexobj(data))
+            params = dict(key=info.key, buffer=buffer_digest(data))
+        out.__dict__["_estimate"] = derived_ref("reinterpret", [self.estimate], params)
+        return out
+
+    def named(
+        self,
+        token: str,
+        *,
+        index: int = 0,
+        latex: str | None = None,
+        sector_info=None,
+    ) -> SigmondData:
+        r"""This result under a plain name, giving it a ``NamedKey``.
+
+            threshold = (m_K + m_pi).named("threshold_K_pi", latex=r"E_{K\pi}")
+
+        The samples are copied; the estimate ref is derived from this one's.
+        """
+        self._require_scalar("named")
+        old = self.observable_info
+        info = ObservableInfo(token, index, old.op_type, old.re_im, old.ensemble_info, latex,
+                              sector_info=sector_info)
+        out = self._new(self._as_numpy().copy(), info, self.is_complex)
+        out.__dict__["_estimate"] = derived_ref("named", [self.estimate], dict(key=info.key))
+        return out
 
     def copy(self):
         """Return a copy with an independent data array and observable info(s).
@@ -439,7 +615,7 @@ class SigmondData:
         """
         new = self.__class__.__new__(self.__class__)
         new.__dict__.update(self.__dict__)
-        new.data = self.data.copy()
+        new._data = self.data.copy()
         new.observable_info = self.observable_info.copy()
         if self._dims:
             new._infos = _copy_infos(self._infos)
@@ -620,7 +796,7 @@ class SigmondData:
         )
 
     def __eq__(self, other):
-        """Metadata equality (observable(s), sampling, dtype and labels), never data."""
+        """Identity equality: same key(s) and the same estimate ref."""
         if not isinstance(other, SigmondData):
             return False
         return (self.sampling_info is None) == (other.sampling_info is None) and (

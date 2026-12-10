@@ -137,7 +137,7 @@ def test_key_forms_are_never_mixed_or_guessed():
         index.matrix(BASIS2)
     m = index.matrix(BASIS2, key_form="HermMat")
     assert m.key_form == "HermMat" and m.times == (4,)
-    assert all(info.key.hermitian for info in m.values.infos.flat)
+    assert all(info.native_key.hermitian for info in m.values.infos.flat)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert index.matrix(BASIS2, key_form="plain").times == (4, 5)
