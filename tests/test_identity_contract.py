@@ -25,13 +25,13 @@ from sigmondsamplings.identity import (
     ARTIFACT_ATTR,
     EnsembleKey,
     EstimateRef,
-    InfoKey,
     NamedKey,
     SnapshotEditWarning,
 )
 from sigmondsamplings.info import EnsembleInfo, ObservableInfo, SamplingInfo
 from sigmondsamplings.io.loader import SigmondLoader
 from sigmondsamplings.io.writer import SigmondWriter
+from sigmondsamplings.keys import EnergyKey
 from sigmondsamplings.observable_collection import ObservableCollection
 from sigmondsamplings.sampling import SigmondSampling
 
@@ -79,7 +79,7 @@ def test_rebinned_descriptions_share_a_key_but_not_info_equality():
     assert coarse.key == fine.key and hash(coarse.key) == hash(fine.key)
     energy = EnergyObsInfo(irrep="A1g", psq=0, energy_type="elab", level_index=0, ensemble_info=ENSEMBLE)
     rebinned = EnergyObsInfo(irrep="A1g", psq=0, energy_type="elab", level_index=0, ensemble_info=REBINNED)
-    assert isinstance(energy.key, InfoKey) and energy.key == rebinned.key
+    assert isinstance(energy.key, EnergyKey) and energy.key == rebinned.key
     assert energy.key != EnergyObsInfo(irrep="A1g", psq=0, energy_type="ecm", level_index=0,
                                        ensemble_info=ENSEMBLE).key
 

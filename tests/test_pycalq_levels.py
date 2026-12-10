@@ -122,6 +122,23 @@ def test_convert_round_trip(pycalq_file, tmp_path):
         assert reloaded.observable_info.ni_particles == s.observable_info.ni_particles
 
 
+def test_levels_get_typed_energy_keys_that_survive_conversion(pycalq_file, tmp_path):
+    from sigmondsamplings.keys import EnergyKey
+
+    path, yml = pycalq_file
+    original = read_pycalq_levels(path, ni_yml=yml)
+    keys = [s.key for s in original]
+    assert all(isinstance(key, EnergyKey) for key in keys) and len(set(keys)) == len(keys)
+    shifted = [k for k in keys if k.energy_type == "delab"]
+    assert shifted and all(k.shift and k.frame == "lab" for k in shifted)
+    assigned = [s for s in original if s.observable_info.energy_type == "ecm" and s.observable_info.ni_particles]
+    assert assigned and all(not s.key.shift for s in assigned)
+    assert {k.hadron for k in keys if k.single_hadron} == {"phi", "rho"}
+    out = tmp_path / "out.hdf5"
+    convert_pycalq_levels(path, out, ni_yml=yml)
+    assert {s.key for s in SigmondLoader(str(out)).observables} == set(keys)
+
+
 def test_cli_convert_detects_pycalq(pycalq_file, tmp_path):
     path, yml = pycalq_file
     out = tmp_path / "cli.hdf5"

@@ -660,8 +660,12 @@ class ObservableInfo:
     ``SigmondData.reinterpret`` or ``named`` instead. Subclasses extend it.
     """
 
+    def _is_identity_attr(self, name: str) -> bool:
+        """Whether assigning ``name`` changes :attr:`key`."""
+        return name in self._IDENTITY_ATTRS
+
     def __setattr__(self, name: str, value: Any) -> None:
-        if name in self._IDENTITY_ATTRS:
+        if self._is_identity_attr(name):
             warn_snapshot_edit(
                 f"setting {type(self).__name__}.{name} in place changes the observable's key; "
                 "use SigmondData.reinterpret(...) or .named(...), which return new snapshots"

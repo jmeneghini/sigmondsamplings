@@ -46,6 +46,8 @@ ENERGY_TYPES = ("elab", "ecm", "delab", "decm", "qcmsq")
 SHIFT_ENERGY_TYPES = ("delab", "decm")
 """tuple of str: The energy types measured as a shift from a non-interacting level."""
 
+_FRAMES = {"elab": "lab", "ecm": "cm", "delab": "lab", "decm": "cm"}
+
 
 @dataclass(frozen=True)
 class Particle:
@@ -1076,17 +1078,41 @@ class EnergyObsInfo(ObservableInfo):
             and self.rot_idx == other.rot_idx
         )
 
-    def _key_fields(self) -> tuple:
-        return super()._key_fields() + (
-            self.energy_type,
-            self.hadron,
-            self.ni_particles,
-            self.non_interacting,
-            self.is_single_hadron,
-            self.level_index,
-            self.ref_particle,
-            self.rot_idx,
-        )
+    @property
+    def key(self):
+        """The typed energy key: :class:`~.keys.EnergyKey`, or the NI or ``qcmsq`` key.
+
+        A shift reference, a ``qcmsq`` channel and the constituents of an NI sum
+        are identity. The NI assignment of an unshifted level is an analysis
+        association and not part of the key. A name other than
+        :attr:`canonical_name` is kept as the key's ``token``.
+        """
+        from .identity import EnsembleKey
+        from .keys import EnergyKey, MomentumSquaredKey, NonInteractingEnergyKey
+
+        try:
+            canonical = self.canonical_name
+        except ValueError:
+            canonical = None
+        common = dict(sector=self.sector_info, mode=self.rot_idx, normalization=self.ref_particle,
+                      token=None if self.name == canonical else self.name, index=self.index,
+                      component=self.re_im, contract=self.op_type)
+        ensemble = EnsembleKey.of(self.ensemble_info)
+        if self.non_interacting:
+            return NonInteractingEnergyKey(ensemble, particles=self.ni_particles, **common)
+        if self.energy_type == "qcmsq":
+            return MomentumSquaredKey(ensemble, level=self.level_index, channel=self.ni_particles, **common)
+        return EnergyKey(ensemble, frame=_FRAMES.get(self.energy_type), single_hadron=self.is_single_hadron,
+                         hadron=self.hadron, level=self.level_index,
+                         shift=self.ni_particles if self.is_shift_type else (), **common)
+
+    def _is_identity_attr(self, name: str) -> bool:
+        if name in ("ni_particles", "particles"):
+            # An unshifted level's NI assignment is an association, not identity.
+            energy_type = getattr(self, "_energy_type", None)
+            return (bool(getattr(self, "_non_interacting", False))
+                    or energy_type in (*SHIFT_ENERGY_TYPES, "qcmsq"))
+        return super()._is_identity_attr(name)
 
     def __hash__(self):
         """int: Hash over the base observable identity and the energy attributes."""

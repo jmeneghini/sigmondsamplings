@@ -10,8 +10,7 @@ import numpy as np
 
 from .info import INDEP_ENSEMBLE, ObservableInfo, SectorInfo
 from .metadata import (
-    VERSION, EnergyTarget, PointObsInfo, _json, _scalar, _version, identity_json,
-    observable_record,
+    VERSION, EnergyTarget, PointObsInfo, _scalar, _version, identity_json, observable_record,
 )
 
 
@@ -73,9 +72,7 @@ class PredictionSeriesInfo:
             raise ValueError("Unsupported prediction coordinate convention")
         target = record.get("target")
         if target is not None:
-            _version(target)
-            target = EnergyTarget(SectorInfo(**target["sector_info"]), _json(target["ensemble"]),
-                                  target.get("rot_idx"), target.get("ref_particle"))
+            target = EnergyTarget.from_record(target)
         return cls(record["series_id"], record["dim"], SectorInfo(**record["sector_info"]), target)
 
     def __eq__(self, other):

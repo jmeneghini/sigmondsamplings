@@ -246,37 +246,94 @@ def source_from_record(record):
 
 @dataclass(frozen=True)
 class EnergyTarget:
-    """Optional known lab-energy target, snapshotted without mutable infos."""
-    sector_info: SectorInfo
-    ensemble_identity: str
-    rot_idx: int | None = None
-    ref_particle: str | None = None
+    """A known lab-energy target, snapshotted without mutable infos.
+
+    Identity is :attr:`key`, an :class:`~.keys.EnergyKey` that holds only the
+    ensemble ID, so targets on rebinned copies of one ensemble are equal. The
+    ensemble ``description`` (canonical JSON) rebuilds :attr:`energy` and is
+    persisted unchanged, but it is not compared.
+    """
+    key: object
+    description: str | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self):
-        if not isinstance(self.sector_info, SectorInfo):
+        from .keys import EnergyKey
+
+        key = self.key
+        if not isinstance(key, EnergyKey):
+            raise TypeError("an energy target is an EnergyKey")
+        if (key.frame != "lab" or key.shift or key.single_hadron or key.level is not None
+                or key.token is not None):
+            raise ValueError("an energy target is an unshifted lab energy with no level or token")
+        if self.description is not None:
+            record = json.loads(self.description)
+            if record.get("name") != key.ensemble.id:
+                raise ValueError("target ensemble description names another ensemble")
+            object.__setattr__(self, "description", _json(record))
+
+    @classmethod
+    def of(cls, sector_info, ensemble, rot_idx=None, ref_particle=None):
+        """The target for ``sector_info`` on ``ensemble`` (an ``EnsembleInfo``, ID or key)."""
+        from .identity import EnsembleKey
+        from .keys import EnergyKey
+
+        if not isinstance(sector_info, SectorInfo):
             raise TypeError("target sector_info must be a SectorInfo")
-        object.__setattr__(self, "ensemble_identity", _json(json.loads(self.ensemble_identity)))
-        if self.rot_idx is not None:
-            object.__setattr__(self, "rot_idx", _nonnegative(self.rot_idx, "rot_idx"))
-        if self.ref_particle is not None and not isinstance(self.ref_particle, str):
+        if rot_idx is not None:
+            rot_idx = _nonnegative(rot_idx, "rot_idx")
+        if ref_particle is not None and not isinstance(ref_particle, str):
             raise TypeError("target ref_particle must be a string")
+        description = _json(ensemble_record(ensemble)) if isinstance(ensemble, EnsembleInfo) else None
+        return cls(EnergyKey(EnsembleKey.of(ensemble), sector=sector_info, frame="lab", mode=rot_idx,
+                             normalization=ref_particle), description)
 
     @classmethod
     def from_energy(cls, info):
-        return cls(info.sector_info, _json(ensemble_record(info.ensemble_info)), info.rot_idx, info.ref_particle)
+        return cls.of(info.sector_info, info.ensemble_info, info.rot_idx, info.ref_particle)
+
+    @classmethod
+    def from_record(cls, record):
+        _version(record)
+        ensemble = record["ensemble"]
+        if isinstance(ensemble, str):
+            ensemble = dict(name=ensemble)
+        target = cls.of(SectorInfo(**record["sector_info"]), ensemble["name"], record.get("rot_idx"),
+                        record.get("ref_particle"))
+        description = _json(ensemble) if set(ensemble) != {"name"} else None
+        return cls(target.key, description)
+
+    @property
+    def sector_info(self):
+        return self.key.sector
+
+    @property
+    def rot_idx(self):
+        return self.key.mode
+
+    @property
+    def ref_particle(self):
+        return self.key.normalization
+
+    @property
+    def ensemble_identity(self):
+        """The ensemble description JSON (legacy accessor); ``None`` when unknown."""
+        return self.description
 
     @property
     def energy(self):
         from .energy_levels import EnergyObsInfo
 
+        if self.description is None:
+            raise ValueError(f"target {self.key} has no ensemble description to rebuild an energy from")
         return EnergyObsInfo(sector_info=self.sector_info,
                              name="effective_energy_target" if self.sector_info.psq is None or self.sector_info.irrep is None else None,
-                             ensemble_info=EnsembleInfo(**json.loads(self.ensemble_identity)),
+                             ensemble_info=EnsembleInfo(**json.loads(self.description)),
                              energy_type="elab", rot_idx=self.rot_idx, ref_particle=self.ref_particle)
 
     def to_record(self):
-        return dict(sector_info=self.sector_info.to_dict(),
-                    ensemble=json.loads(self.ensemble_identity), rot_idx=self.rot_idx, ref_particle=self.ref_particle)
+        ensemble = self.key.ensemble.id if self.description is None else json.loads(self.description)
+        return dict(sector_info=self.sector_info.to_dict(), ensemble=ensemble, rot_idx=self.rot_idx,
+                    ref_particle=self.ref_particle)
 
 
 @dataclass(frozen=True)
@@ -372,10 +429,7 @@ def element_from_record(record):
                           SectorInfo(**record.get("sector_info", {})))
     if kind == "effective_energy":
         target = record.get("target")
-        if target is not None:
-            _version(target)
-        target = None if target is None else EnergyTarget(SectorInfo(**target["sector_info"]),
-                                                          _json(target["ensemble"]), target.get("rot_idx"), target.get("ref_particle"))
+        target = None if target is None else EnergyTarget.from_record(target)
         element = EffectiveEnergyInfo(source_from_record(record["source"]), record["kind"],
                                       record["step"], record.get("time_extent"), record["subtract_const"], target)
         if "sector_info" in record and SectorInfo(**record["sector_info"]) != element.sector_info:

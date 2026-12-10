@@ -1,4 +1,4 @@
-"""Typed observable keys for the correlator path (observable key design, step 3).
+"""Typed observable keys (observable key design, steps 3 and 4).
 
 Every key here is an immutable, hashable :class:`~.identity.ObservableKey`, so
 it carries the :class:`~.identity.EnsembleKey` and never the ensemble
@@ -18,6 +18,8 @@ key:
   :class:`DerivedSeriesKey` and :class:`PredictionSeriesKey` name arithmetic and
   prediction series; :class:`PointKey` binds one coordinate of any
   non-correlator family, with the point's index, type and represented part.
+* :class:`EnergyKey`, :class:`NonInteractingEnergyKey` and
+  :class:`MomentumSquaredKey` name energies (step 4).
 
 The native Sigmond record of a correlator or VEV key is :attr:`native`; the
 qualification lives only in Python and in SS metadata.
@@ -360,6 +362,173 @@ class PointKey(ObservableKey):
 
 
 FAMILY_KEYS = (EffectiveEnergySeriesKey, NamedSeriesKey, DerivedSeriesKey, PredictionSeriesKey)
+
+
+# ---------------------------------------------------------------------------
+# Energies (step 4)
+# ---------------------------------------------------------------------------
+
+FRAMES = ("lab", "cm")
+"""The reference frames of an energy: the lab frame and the center-of-mass frame."""
+
+
+def _particles(values, name: str) -> tuple:
+    from .energy_levels import Particle
+
+    values = tuple(values)
+    if not all(isinstance(value, Particle) for value in values):
+        raise TypeError(f"{name} must contain Particle records")
+    return values
+
+
+def _optional_index(value, name: str):
+    if value is None:
+        return None
+    if isinstance(value, bool) or int(value) != value or value < 0:
+        raise ValueError(f"{name} must be a nonnegative integer, got {value!r}")
+    return int(value)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _EnergyKeyBase(ObservableKey):
+    """Fields shared by every energy key.
+
+    ``sector`` is the momentum-irrep sector, ``mode`` a pivot-local mode
+    (``rot_idx``), ``normalization`` the particle whose mass the energy is
+    expressed in (``ref_particle``, or ``"ref"`` for a generic reference).
+    ``token`` is the native name of a level whose state the other fields do
+    not determine (its name is not the canonical one); it is ``None`` otherwise.
+    """
+
+    sector: Any
+    mode: int | None = None
+    normalization: str | None = None
+    token: str | None = None
+    index: int = 0
+    component: str = "re"
+    contract: str = "n"
+
+    def __post_init__(self):
+        from .info import SectorInfo
+
+        super().__post_init__()
+        if not isinstance(self.sector, SectorInfo):
+            raise TypeError("an energy sector must be a SectorInfo")
+        object.__setattr__(self, "mode", _optional_index(self.mode, "mode"))
+        object.__setattr__(self, "index", int(self.index))
+        if self.normalization is not None and not isinstance(self.normalization, str):
+            raise TypeError("normalization must be a particle name or 'ref'")
+        if self.token is not None and (not isinstance(self.token, str) or not self.token):
+            raise ValueError("token must be a nonempty native name")
+        _check_component(self.component)
+
+    @property
+    def sector_info(self):
+        return self.sector
+
+    @property
+    def rot_idx(self):
+        return self.mode
+
+    @property
+    def ref_particle(self):
+        return self.normalization
+
+
+@dataclass(frozen=True, kw_only=True)
+class EnergyKey(_EnergyKeyBase):
+    """An energy level: sector, state, frame, and any shift or normalization.
+
+    The state is a single hadron (``single_hadron`` with ``hadron``), a level
+    (``level``, the level index within its sector), a pivot-local ``mode``, or a
+    native ``token``. ``frame`` is ``"lab"``, ``"cm"`` or ``None`` when unknown.
+    ``shift`` holds the non-interacting reference subtracted from a shifted
+    level (``delab``/``decm``); it is empty for an unshifted energy. A
+    non-interacting assignment of an unshifted level is not identity.
+    """
+
+    frame: str | None = None
+    single_hadron: bool = False
+    hadron: str | None = None
+    level: int | None = None
+    shift: tuple = ()
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.frame is not None and self.frame not in FRAMES:
+            raise ValueError(f"frame must be one of {FRAMES} or None, got {self.frame!r}")
+        if type(self.single_hadron) is not bool:
+            raise TypeError("single_hadron must be boolean")
+        if self.hadron is not None and not self.single_hadron:
+            raise ValueError("a hadron names a single-hadron state")
+        object.__setattr__(self, "level", _optional_index(self.level, "level"))
+        object.__setattr__(self, "shift", _particles(self.shift, "shift"))
+        if self.shift and self.frame is None:
+            raise ValueError("a shifted energy needs a frame")
+        if self.shift and self.single_hadron:
+            raise ValueError("a single hadron cannot be a shifted energy")
+
+    @property
+    def energy_type(self) -> str | None:
+        if self.frame is None:
+            return None
+        return ("d" if self.shift else "") + "e" + self.frame
+
+    def __str__(self) -> str:
+        state = self.hadron if self.single_hadron else self.token or (
+            "?" if self.level is None else f"level {self.level}")
+        mode = "" if self.mode is None else f" mode {self.mode}"
+        return f"{self.energy_type or 'E'}[{state}{mode}] {self.sector.irrep or ''}".rstrip()
+
+
+@dataclass(frozen=True, kw_only=True)
+class NonInteractingEnergyKey(_EnergyKeyBase):
+    """A non-interacting energy: its constituent particles and momenta, and frame."""
+
+    particles: tuple
+    frame: str = "lab"
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.frame not in FRAMES:
+            raise ValueError(f"frame must be one of {FRAMES}, got {self.frame!r}")
+        object.__setattr__(self, "particles", _particles(self.particles, "particles"))
+        if not self.particles:
+            raise ValueError("a non-interacting energy needs its constituents")
+
+    @property
+    def energy_type(self) -> str:
+        return "e" + self.frame
+
+    def __str__(self) -> str:
+        return f"{self.energy_type}[ni {' '.join(str(p) for p in self.particles)}]"
+
+
+@dataclass(frozen=True, kw_only=True)
+class MomentumSquaredKey(_EnergyKeyBase):
+    """A ``qcmsq`` value: momentum-squared meaning for a level and its decay channel.
+
+    ``channel`` holds the kinematic inputs (the decay channel's particles).
+    """
+
+    level: int | None = None
+    channel: tuple = ()
+
+    def __post_init__(self):
+        super().__post_init__()
+        object.__setattr__(self, "level", _optional_index(self.level, "level"))
+        object.__setattr__(self, "channel", _particles(self.channel, "channel"))
+
+    @property
+    def energy_type(self) -> str:
+        return "qcmsq"
+
+    def __str__(self) -> str:
+        level = "?" if self.level is None else self.level
+        return f"qcmsq[level {level}] {self.sector.irrep or ''}".rstrip()
+
+
+ENERGY_KEYS = (EnergyKey, NonInteractingEnergyKey, MomentumSquaredKey)
 
 
 def correlator_series_key(ensemble, sink, source, hermitian, subtract_vev, component,
