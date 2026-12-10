@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import pytest
 
+from sigmondsamplings.identity import SnapshotEditWarning
 from sigmondsamplings.info import SamplingInfo
 
 
 def test_filtered_update_invalidates_parent_shared_attr_cache(observables):
     assert observables.shared_attr("index") == 0
 
-    observables.filter(name="junk_obs").obs.update(index=7)
+    with pytest.warns(SnapshotEditWarning):
+        observables.filter(name="junk_obs").obs.update(index=7)
 
     assert observables.shared_attr("index", default=None) is None
 

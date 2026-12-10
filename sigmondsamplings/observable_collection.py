@@ -2,6 +2,7 @@
 ObservableCollection: A fast, queryable collection of observables.
 """
 
+import copy as _copy
 import importlib.util
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from typing import (
@@ -18,7 +19,7 @@ import lazy_loader as lazy
 import numpy as np
 
 from .data import SigmondData
-from .identity import duplicate_key_error
+from .identity import derived_ref, duplicate_key_error, warn_snapshot_edit
 from .sampling import SigmondSampling
 
 # ``pandas`` is only needed by ``to_dataframe``; defer it via lazy_loader so the
@@ -198,20 +199,41 @@ class AttributeAccessor:
                     f"collection length ({len(self._collection)})"
                 )
 
+    def _edits(self, kwargs: dict) -> list[tuple[Any, Any]]:
+        """Each row's (original target, edited clone), or an exception before any publish.
+
+        Every value, callables included, is resolved against the *original* row,
+        so the order of keyword arguments never matters. A setter that rejects a
+        value raises here, while nothing has been changed.
+        """
+        self._check_kwargs(kwargs)
+        edits = []
+        for idx, sampling in enumerate(self._collection._data):
+            target = self._extractor(sampling)
+            values = {name: self._resolve_value(value, idx, target) for name, value in kwargs.items()}
+            clone = target.copy() if callable(getattr(target, "copy", None)) else _copy.copy(target)
+            for name, value in values.items():
+                setattr(clone, name, value)
+            edits.append((target, clone))
+        return edits
+
     def replace(self, **kwargs) -> "ObservableCollection":
         """
         Replace one or more attributes and return a new collection.
 
-        The originals are left untouched: each observable is copied before its
-        attributes are set. Use :meth:`update` when the change should be visible
-        through every collection sharing these observables (e.g. a filtered scope
-        and its parent).
+        The originals are left untouched. Every value is resolved against the
+        original row and validated for every row before the result is built, so a
+        rejected value raises without producing a partial collection. A change of
+        identity gives the row a new key and a ``reinterpret`` estimate ref; a
+        presentation change keeps both. To put edited rows of a filtered scope back
+        into the collection it came from, pass them to
+        :meth:`ObservableCollection.rebind`.
 
         Args:
             **kwargs: Attribute-value pairs to replace. Values can be:
                 - Scalar: Applied to all items
                 - List/tuple: One per item (must match collection length)
-                - Callable: Called with target object to compute value
+                - Callable: Called with the original target object
 
         Returns:
             New ObservableCollection with replaced attribute values
@@ -225,49 +247,38 @@ class AttributeAccessor:
             new_coll = collection.obs.replace(name=lambda obs: f'new_{obs.name}')
             new_coll = collection.obs.replace(name='test', index=99)
         """
-        self._check_kwargs(kwargs)
-
-        if not self._collection._data:
-            # Empty collection - return new empty collection
-            return self._collection._fast_load([], self._collection._return_type)
-
-        # Create new samplings with updated attributes
+        edits = self._edits(kwargs)
         new_samplings = []
-        for idx, sampling in enumerate(self._collection._data):
-            target = self._extractor(sampling)
-
-            # Optimize for observable_info (most common case)
+        for sampling, (target, clone) in zip(self._collection._data, edits):
             if target is sampling.observable_info:
-                new_obs_info = sampling.observable_info.copy()
-                for attr_name, value in kwargs.items():
-                    setattr(new_obs_info, attr_name, self._resolve_value(value, idx, new_obs_info))
-                # Create a metadata-only view, preserving concrete/lazy type.
-                new_sampling = sampling.with_observable_info(new_obs_info)
-            else:
+                # A metadata-only view, preserving concrete/lazy type.
+                new_samplings.append(sampling.with_observable_info(clone))
+            elif target is sampling:
+                new_samplings.append(clone)
+            elif target is sampling.sampling_info:
                 new_sampling = sampling.copy()
-                target = self._extractor(new_sampling)
-                for attr_name, value in kwargs.items():
-                    setattr(target, attr_name, self._resolve_value(value, idx, target))
-
-            new_samplings.append(new_sampling)
-
-        # Return new collection using fast path
+                new_sampling.sampling_info = clone
+                new_samplings.append(new_sampling)
+            else:
+                raise TypeError("replace supports the obs, samp and val namespaces")
         return self._collection._fast_load(new_samplings, self._collection._return_type)
 
     def update(self, **kwargs) -> None:
         """
         Set one or more attributes in place, on the existing objects.
 
-        The in-place counterpart of :meth:`replace`, taking the same scalar /
-        per-item-list / callable value forms. Because ``filter`` returns a collection
-        over the *same* observables rather than copies, updating a filtered scope is
-        visible in the collection it was filtered from - which is what lets a scoped
-        edit avoid a split-and-rejoin:
+        The in-place counterpart of :meth:`replace`, taking the same value forms.
+        The whole batch is validated on copies first, so a rejected value leaves
+        every row unchanged. Because ``filter`` returns a collection over the
+        *same* observables, updating a filtered scope is visible in the collection
+        it was filtered from.
 
-            >>> scope = collection.filter(psq=0)
-            >>> scope.obs.update(irrep='A1g')   # collection sees it too
-
-        Any cached shared attributes on the collection are invalidated.
+        An update that changes an observable's key warns
+        (:class:`~sigmondsamplings.identity.SnapshotEditWarning`): every holder of
+        that observable sees its identity change. Prefer
+        ``parent.rebind(scope, scope.obs.replace(...))``, which returns a new
+        collection and leaves the original intact. The row's estimate ref becomes
+        a ``reinterpret`` ref of the old one, as :meth:`SigmondData.reinterpret` gives.
 
         Args:
             **kwargs: Attribute-value pairs to set, as for :meth:`replace`.
@@ -276,12 +287,26 @@ class AttributeAccessor:
             ValueError: If no attributes are given, or a list length doesn't match
                 the collection length.
         """
-        self._check_kwargs(kwargs)
-
-        for idx, sampling in enumerate(self._collection._data):
-            target = self._extractor(sampling)
-            for attr_name, value in kwargs.items():
-                setattr(target, attr_name, self._resolve_value(value, idx, target))
+        edits = self._edits(kwargs)
+        rekeyed = []
+        for sampling, (target, clone) in zip(self._collection._data, edits):
+            if target is sampling.observable_info and clone.key != target.key:
+                rekeyed.append((sampling, sampling.estimate, clone.key))
+        if rekeyed:
+            warn_snapshot_edit(
+                f"obs.update changes the key of {len(rekeyed)} observable(s) in place; use "
+                "collection.rebind(scope, scope.obs.replace(...)), which returns a new collection",
+                depth=2,
+            )
+        for target, clone in edits:
+            if hasattr(clone, "__dict__"):
+                target.__dict__.clear()
+                target.__dict__.update(clone.__dict__)
+            else:
+                for name in kwargs:
+                    setattr(target, name, getattr(clone, name))
+        for sampling, estimate, key in rekeyed:
+            sampling.__dict__["_estimate"] = derived_ref("reinterpret", [estimate], dict(key=key))
 
         self._collection.clear_shared_attr_cache()
 
@@ -1266,6 +1291,59 @@ class ObservableCollection(PandasExportMixin):
             if key not in valid_keys:
                 raise ValueError(f"key must be one of {valid_keys} or a callable function")
         return self.sort(key=key, reverse=reverse)
+
+    def rebind(self: T, scope: "ObservableCollection", replacement: Iterable[CollectionItem]) -> T:
+        """A new collection with ``scope``'s rows replaced by ``replacement``'s.
+
+        ``scope`` must be drawn from this collection (by :meth:`filter`,
+        indexing, ...): its rows are matched to this collection's by object, in
+        order, so ownership is explicit. ``replacement`` gives one row per scope
+        row, usually ``scope.obs.replace(...)``. This collection is unchanged.
+
+        Examples:
+            >>> scope = levels.filter(psq=0)
+            >>> levels = levels.rebind(scope, scope.obs.replace(irrep="A1g"))
+        """
+        replacement = list(replacement)
+        scope_rows = list(scope)
+        if len(replacement) != len(scope_rows):
+            raise ValueError(
+                f"replacement has {len(replacement)} rows for a scope of {len(scope_rows)}"
+            )
+        positions: dict[int, list[int]] = {}
+        for i, row in enumerate(self._data):
+            positions.setdefault(id(row), []).append(i)
+        data = list(self._data)
+        for row, new in zip(scope_rows, replacement):
+            free = positions.get(id(row))
+            if not free:
+                raise ValueError(f"scope row {row.key} is not a row of this collection")
+            data[free.pop(0)] = new
+        return self._fast_load(data, self._return_type)
+
+    def lookup(self, key, *, estimate=None) -> CollectionItem:
+        """The unique row with observable ``key`` (and ``estimate``, when given).
+
+        ``key`` is an :class:`~sigmondsamplings.identity.ObservableKey` or an
+        info, whose key is used. Unlike :meth:`find`, which returns the first
+        match, an ambiguous key raises, naming the competing estimates; pass
+        ``estimate=`` to choose one.
+
+        Raises:
+            KeyError: If no row matches.
+            ValueError: If rows with different estimates match.
+        """
+        from .info import ObservableInfo
+
+        if isinstance(key, ObservableInfo):
+            key = key.key
+        rows = [s for s in self._data if s.key == key and (estimate is None or s.estimate == estimate)]
+        if not rows:
+            raise KeyError(f"no observable with key {key}" + ("" if estimate is None else f" and estimate {estimate}"))
+        estimates = list(dict.fromkeys(row.estimate for row in rows))
+        if len(estimates) > 1:
+            raise duplicate_key_error(key, estimates)
+        return rows[0]
 
     def to_list(self) -> list[CollectionItem]:
         """Return list of SigmondSampling objects."""
