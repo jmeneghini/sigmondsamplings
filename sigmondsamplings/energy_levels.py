@@ -1087,7 +1087,6 @@ class EnergyObsInfo(ObservableInfo):
         association and not part of the key. A name other than
         :attr:`canonical_name` is kept as the key's ``token``.
         """
-        from .identity import EnsembleKey
         from .keys import EnergyKey, MomentumSquaredKey, NonInteractingEnergyKey
 
         try:
@@ -1097,7 +1096,7 @@ class EnergyObsInfo(ObservableInfo):
         common = dict(sector=self.sector_info, mode=self.rot_idx, normalization=self.ref_particle,
                       token=None if self.name == canonical else self.name, index=self.index,
                       component=self.re_im, contract=self.op_type)
-        ensemble = EnsembleKey.of(self.ensemble_info)
+        ensemble = self.ensemble_key
         if self.non_interacting:
             return NonInteractingEnergyKey(ensemble, particles=self.ni_particles, **common)
         if self.energy_type == "qcmsq":

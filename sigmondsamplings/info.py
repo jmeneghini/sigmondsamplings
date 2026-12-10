@@ -688,10 +688,30 @@ class ObservableInfo:
         classes give an ``InfoKey`` over their identity fields until their typed
         keys land.
         """
-        ensemble = EnsembleKey.of(self.ensemble_info)
+        ensemble = self.ensemble_key
         if type(self) is ObservableInfo:
             return NamedKey(ensemble, self.name, self.index, self.re_im, self.op_type, self.sector_info)
         return InfoKey(ensemble, type(self).__name__, self._key_fields(), label=str(self))
+
+    @property
+    def ensemble_key(self) -> EnsembleKey:
+        """The ensemble of :attr:`key`.
+
+        The description's ID, or the joint key of a result over several ensembles
+        (a fit or arithmetic result), which is described by the ``indep``
+        placeholder. The joint key is used only while the description is that
+        placeholder.
+        """
+        joint = self.__dict__.get("_ensemble_key")
+        if joint is not None and self.ensemble_info.name == INDEP_ENSEMBLE.name:
+            return joint
+        return EnsembleKey.of(self.ensemble_info)
+
+    def _join_ensembles(self, ensemble: EnsembleKey | None) -> None:
+        """Record the joint key of a result over several ensembles (``None`` clears it)."""
+        if ensemble is not None and not ensemble.is_joint:
+            ensemble = None
+        self.__dict__["_ensemble_key"] = ensemble
 
     def _key_fields(self) -> tuple:
         """Identity fields other than the ensemble; must agree with ``__eq__``."""
@@ -745,6 +765,9 @@ class ObservableInfo:
 
     def to_attrs(self) -> dict[str, Any]:
         attrs = {"obs_kind": self.obs_kind, "sector_info": self.sector_info.to_dict()}
+        joint = self.__dict__.get("_ensemble_key")
+        if joint is not None:
+            attrs["ensemble_key"] = list(joint.members)
         if self._latex_str is not None:
             attrs["latex_str"] = self._latex_str
         for name in ("irrep", "psq"):

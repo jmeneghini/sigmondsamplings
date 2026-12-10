@@ -1,6 +1,6 @@
 # Observable keys and metadata design handoff
 
-Proposed design · 2026-12-09 · revised after design review the same day · steps 0–3
+Proposed design · 2026-12-09 · revised after design review the same day · steps 0–4
 implemented by 2026-12-10, with the deviations recorded in [Implementation status, deviations,
 and findings](#implementation-status-deviations-and-findings)
 
@@ -172,7 +172,7 @@ sequence](#implementation-sequence).
 | `EnergyTarget` | `EnergyKey`. Its embedded `EnsembleInfo` JSON is replaced by the key's `EnsembleKey`; the description stays beside the key, uncompared, to rebuild `.energy`. | 4 (part 1 done) |
 | `DerivedElement`, `DerivedObsInfo` | A derived key over the operation, operand keys, and parameters. Operand refs go to provenance. Step 3 added `DerivedSeriesKey` for time-aligned results; step 4 identifies every operand by a digest of its key and gives scalar results a `DerivedKey`. | 3 (family), 4 (part 2 done) |
 | `PredictionSeriesInfo` | `PredictionSeriesKey`, a family named by its prediction series ID. | 3 (done) |
-| Fit parameter infos from [params.py](../sigmondsamplings/fitting/params.py) | `NamedKey` in the fit's namespace, carrying the fit's `EnsembleKey`. | 4 |
+| Fit parameter infos from [params.py](../sigmondsamplings/fitting/params.py) | `NamedKey` in the fit's namespace, carrying the fit's `EnsembleKey`. | 4 (done; no namespace field) |
 | `SectorInfo`, `Particle` | Retained. | — |
 
 Files written today hold version-1 element records (`metadata_version`, `element_kind`) and
@@ -321,7 +321,7 @@ needs only `NativeObservableKey` and can start alongside step 1.
 | 1. Identity contract (done: `c52f0e4`) | Add `EnsembleKey`, the key types built from the existing frozen types, and the `EstimateRef` derivation for imports and user-supplied samples. Give each existing info class computed `.key` and `.estimate` adapters, and rename the native `.key` to `.native_key`. Switch `SigmondData` identity and the collection operations in [observable_collection.py](../sigmondsamplings/observable_collection.py) to (key, estimate). Add `with_data`, `named`, and `reinterpret`. Start warnings on `.data` assignment and on setters of identity fields. | The dropped-estimate and ensemble-hash tests pass. The rename test passes through the snapshot methods. In-place setters still carry the hazard, with a warning, until step 5. Loading one file twice gives equal `SigmondData`. Rebinned data shares a key. `+` concatenates, and dictionary conversion raises on a duplicate key. |
 | 2. Canonical native records (done: `a43c14f`) | Add immutable native component keys and one pairing routine. Route the existing [loader](../sigmondsamplings/io/loader.py), [writer](../sigmondsamplings/io/writer.py), and [metadata table](../sigmondsamplings/io/obsmeta.py) through them while adapting the current constructors. Read version-1 element records. | The simplicity-flag pairing test passes. Eager/lazy pairing agrees. Long/short fixtures, lone Im, duplicate components, and legacy attrs have regression coverage. Discovery reads no samples. |
 | 3. Correlator path (done: `e018564`, `b394bd8`, `2f88838`) | Add family and point keys, operator qualification, `OverlapKey`, and derived pivot IDs. Route the [index](../sigmondsamplings/correlators/index.py), [matrix](../sigmondsamplings/correlators/matrix.py), [pivot](../sigmondsamplings/correlators/pivot.py), and [time-series view](../sigmondsamplings/time_series.py) through one cell metadata path. Retire `AtObsInfo` and the array infos. | The matrix-export test passes. Native import → matrix → pivot diagonal → selection → export preserves both endpoint bindings, source time, component, and refs. Two pivots solved from different data get different IDs, and re-solving one input reproduces its ID. Two pivots with identical native labels coexist in Python, with deterministic ambiguity and export diagnostics. |
-| 4. Energy path, fits, and arithmetic (parts 1–3, energy keys, arithmetic and collection edits, done) | Derived and prediction series already have family keys from step 3. Map [energy metadata](../sigmondsamplings/energy_levels.py), [collection queries](../sigmondsamplings/observable_collection.py), fit outputs, derived arithmetic, and [PyCalQ import](../sigmondsamplings/io/pycalq.py) onto typed keys and snapshots. Add fit refs, including the persisted-run-ID fallback. Retain existing constructor and accessor spellings as adapters during migration. | Single hadrons, CM/lab energies, shifted and normalized levels, `qcmsq`, and particle assignments round-trip. Two fits of one target on one ensemble survive in one collection. A multi-ensemble fit's outputs carry a joint `EnsembleKey`. Scoped edits have explicit ownership, failed batches leave the original intact, and presentation edits preserve identities. |
+| 4. Energy path, fits, and arithmetic (done: `abed502`, `3d46618`, `5f1d4a7`, part 4 uncommitted) | Derived and prediction series already have family keys from step 3. Map [energy metadata](../sigmondsamplings/energy_levels.py), [collection queries](../sigmondsamplings/observable_collection.py), fit outputs, derived arithmetic, and [PyCalQ import](../sigmondsamplings/io/pycalq.py) onto typed keys and snapshots. Add fit refs, including the persisted-run-ID fallback. Retain existing constructor and accessor spellings as adapters during migration. | Single hadrons, CM/lab energies, shifted and normalized levels, `qcmsq`, and particle assignments round-trip. Two fits of one target on one ensemble survive in one collection. A multi-ensemble fit's outputs carry a joint `EnsembleKey`. Scoped edits have explicit ownership, failed batches leave the original intact, and presentation edits preserve identities. |
 | 5. Native integration and migration | Fold `PointObsInfo` and the other key-bearing info classes into the composed `ObservableInfo`. Run the real and complex Sigmond cases, exercise older files and CLI workflows, and document the move from write-through `obs.update` and in-place edits to the snapshot methods. After the warning period, remove the `.data` setter and mark buffers read-only. Retire the legacy setters and internal equality paths. | The rename test passes with setters removed, and the buffer-alias test passes. Sigmond reads Python output in each exercised native mode and Python reads Sigmond output. Existing energy notebooks keep their filters and groupings. The active research code paths listed under [Tradeoffs](#tradeoffs-and-open-decisions) run without warnings. Any unsupported native capability is documented next to its fixture or validation rule. |
 
 ### Verification checklist
@@ -366,8 +366,7 @@ acceptance check.
 
 ## Implementation status, deviations, and findings
 
-Updated 2026-12-10. Steps 0–3 are committed on `pycalq-levels-convert`, and step 4 is under
-way:
+Updated 2026-12-10. Steps 0–4 are implemented on `pycalq-levels-convert`:
 
 | Commit | Content |
 | --- | --- |
@@ -378,12 +377,11 @@ way:
 | `2f88838` | Step 3, part 3: `PointObsInfo` replaces `AtObsInfo` and the array infos. |
 | `abed502` | Step 4, part 1: typed energy keys and a key-based `EnergyTarget`. |
 | `3d46618` | Step 4, part 2: derived arithmetic keys, operand keys and derived refs. |
-| (uncommitted) | Step 4, part 3: validated collection edits, `rebind` and `lookup`. |
+| `5f1d4a7` | Step 4, part 3: validated collection edits, `rebind` and `lookup`. |
+| (uncommitted) | Step 4, part 4: fit refs, fit-parameter keys and joint output ensembles. |
 
-Step 4 is split into parts. Part 1 covers the energy keys, part 2 derived arithmetic and part 3
-collection edits. The remaining part is fit refs and fit-parameter keys, including the joint
-`EnsembleKey` of a multi-ensemble fit. It touches `fitting/model_func.py` and
-`fitting/result.py`.
+Step 4 was split into four parts: energy keys, derived arithmetic, collection edits, and fits.
+The fit part needed no change to `fitting/model_func.py` or `fitting/result.py`.
 
 After each commit the full test suite failed on exactly the tests that failed before this
 work, compared by test ID. Those failures come from fixtures or a `sigmond_query` missing in
@@ -494,6 +492,26 @@ the development environment.
      naming the competing estimates; `find()` stays first-match.
    - `samp.replace` used to set attributes on the `SamplingInfo` that copies share with the
      original, changing the original. It now replaces a copy.
+10. **Fits (step 4, part 4).**
+    - A run's ref is `derived_ref("fit", input refs, config)`. The config holds the objective,
+      `use_correlation`, the resolved parameter set (start values, bounds, constraints), both
+      minimizer configs, `x`, the sampling plan, the method (resampled, or Jacobian-synthetic
+      with its draw seed) and the model identity. Each parameter, `chi_squared` and theory
+      output is a `fit_output` ref of the run, selected by output.
+    - Model identity covers `CallableModel` and `CallableXModel` around a plain function: its
+      qualified name, a digest of its source, the parameter names and the bound `x`. A lambda,
+      a closure, a function without source and any other `Model` class use
+      `SamplingFit.run_id`, generated once per `SamplingFit`. The run ID is "persisted" only in
+      the output refs; a written output reads back with an import ref. Unseeded synthetic draws
+      get a fresh ID per run.
+    - Parameter keys stay the `NamedKey` of the parameter name on the output ensemble. There
+      is no namespace field, so same-named parameters of two fits on one ensemble share a key
+      and keep distinct estimates, which is the "two fits of one target" case.
+    - The output ensemble is the fit's ensemble, or, for a fit described by `indep` (the
+      `from_model` default), the joint key over the fitted observables' ensembles.
+    - The joint ensemble key moved from `DerivedObsInfo` to `ObservableInfo`
+      (`ensemble_key`), so any info described by `indep` can carry one. Every kind persists it
+      as an `ensemble_key` attr, and the decoder restores it.
 
 ### Known gaps
 
@@ -513,6 +531,12 @@ the development environment.
 - **A prediction's identity still compares its target record.** `PredictionSeriesInfo` equality
   uses its whole record, which includes the target's ensemble description. Rebinned copies of
   one prediction therefore compare unequal there, though their targets are equal.
+- **Fit refs leave some inputs out.** An `x0` passed to a fit call is not in the ref, nor is
+  model state outside the wrapped function's source (globals it reads, helpers it calls).
+  Predictions and model functions built in `fitting/model_func.py`, and the `chi_squared`
+  that `fitting/result.py` builds, keep buffer-derived refs.
+- **A model cannot yet declare an energy target for a parameter.** Parameters are
+  `NamedKey`s; an energy key comes only from reinterpreting the output.
 - **A `samp.replace` keeps the row's estimate ref.** Changing the sampling plan of a row with
   a buffer-derived ref does not derive a new ref.
 - **Collection queries still read info attributes.** `filter` and `group_by` work as before.

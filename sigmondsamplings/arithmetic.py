@@ -145,7 +145,7 @@ class DerivedObsInfo(ObservableInfo):
         if not isinstance(derivation, DerivedElement):
             raise TypeError("derivation must be a DerivedElement")
         self._derivation = derivation
-        self._ensemble_key = None if ensemble_key is None else EnsembleKey.of(ensemble_key)
+        self._join_ensembles(None if ensemble_key is None else EnsembleKey.of(ensemble_key))
         super().__init__("", ensemble_info=ensemble_info, sector_info=derivation.sector_info, latex_str=latex_str)
         del self._sector_info
 
@@ -158,13 +158,6 @@ class DerivedObsInfo(ObservableInfo):
         return self._derivation
 
     @property
-    def _key_ensemble(self):
-        joint = getattr(self, "_ensemble_key", None)
-        if joint is not None and self.ensemble_info.name == INDEP_ENSEMBLE.name:
-            return joint
-        return EnsembleKey.of(self.ensemble_info)
-
-    @property
     def identity_record(self):
         """The record the storage name is generated from.
 
@@ -173,7 +166,7 @@ class DerivedObsInfo(ObservableInfo):
         """
         return dict(obs_kind="derived", metadata_version=VERSION, derivation=self.derivation.to_record(),
                     context=dict(index=self.index, op_type=self.op_type, re_im=self.re_im,
-                                 ensemble=list(self._key_ensemble.members)))
+                                 ensemble=list(self.ensemble_key.members)))
 
     @property
     def name(self):
@@ -198,7 +191,7 @@ class DerivedObsInfo(ObservableInfo):
         from .keys import DerivedKey
 
         d = self.derivation
-        return DerivedKey(self._key_ensemble, d.operation, d.operands, d.sector_info, self.index, self.re_im, self.op_type)
+        return DerivedKey(self.ensemble_key, d.operation, d.operands, d.sector_info, self.index, self.re_im, self.op_type)
 
     def to_attrs(self):
         attrs = dict(obs_kind=self.obs_kind, metadata_version=VERSION,

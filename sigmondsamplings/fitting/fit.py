@@ -35,6 +35,7 @@ import numpy as np
 
 from ..analysis import analyzer_for
 from ..data import SigmondData
+from ..identity import EnsembleKey, EstimateRef, buffer_digest, derived_ref
 from ..info import INDEP_ENSEMBLE, EnsembleInfo, ObservableInfo, SamplingInfo
 from ..plotting import SamplingPlotter
 from ..sampling import SigmondSampling
@@ -55,7 +56,7 @@ from ._execution import (
 )
 from .batch import CentralFit, ResampleBatch
 from .minimizer import MinimizerConfig
-from .model import Model, XModel, predict_model
+from .model import CallableModel, CallableXModel, Model, XModel, predict_model
 from .objective import LeastSquaresObjective, Objective
 from .params import ParamSetResolved
 from .result import RANK_RTOL, FitResult
@@ -382,6 +383,36 @@ def _theory_vector(
     return predict_model(model, params, resamp_idx)
 
 
+def model_identity(model: Any) -> dict[str, Any] | None:
+    """The identity of a model whose source is retrievable, or ``None``.
+
+    For :class:`CallableModel` and :class:`CallableXModel` it is the function's
+    qualified name and a SHA-256 digest of ``inspect.getsource``, plus the
+    wrapper's parameter names and bound ``x``. A lambda, a closure, a function
+    without retrievable source (compiled, a ``partial``) and any other model
+    class give ``None``: their outputs get a run ID instead.
+    """
+    import hashlib
+    import inspect
+
+    if not isinstance(model, (CallableModel, CallableXModel)):
+        return None
+    func = model.func
+    name = getattr(func, "__qualname__", None)
+    if (not inspect.isfunction(func) or name is None or "<lambda>" in name
+            or func.__closure__):
+        return None
+    try:
+        source = inspect.getsource(func)
+    except (OSError, TypeError):
+        return None
+    x = getattr(model, "x", None)
+    return dict(name=f"{func.__module__}.{name}",
+                source=hashlib.sha256(source.encode("utf-8")).hexdigest(),
+                wrapper=type(model).__name__, param_names=list(model.param_names),
+                x=None if x is None else buffer_digest(np.asarray(x, dtype=float)))
+
+
 @dataclass
 class _ResampleWorker:
     """Picklable per-resampling fit callable (process backend safe).
@@ -475,6 +506,56 @@ class SamplingFit:
         self.sampling_info = sampling_info
         self.x_name: str | None = None
         self.x: np.ndarray | None = None
+        self._run_id: str | None = None
+
+    @property
+    def run_id(self) -> str:
+        """This fit's persisted run ID, for outputs whose model has no retrievable source.
+
+        Generated once per :class:`SamplingFit`, so every result of this object
+        shares it; a rerun of a notebook makes a new one.
+        """
+        if self._run_id is None:
+            import uuid
+
+            self._run_id = uuid.uuid4().hex
+        return self._run_id
+
+    @property
+    def output_ensemble(self) -> EnsembleKey:
+        """The ensemble key of the outputs: the fit's ensemble, or the joint key of its data.
+
+        A fit described by the ``indep`` placeholder (the default for
+        :meth:`from_model`) takes the joint key over the fitted observables' ensembles.
+        """
+        stats = getattr(self.objective, "stats", None)
+        if self.ensemble_info.name != INDEP_ENSEMBLE.name or stats is None:
+            return EnsembleKey.of(self.ensemble_info)
+        return EnsembleKey.joint(*(s.key.ensemble for s in stats))
+
+    def _fit_ref(self, method: dict[str, Any]) -> EstimateRef:
+        """The ref of one run: input refs, model identity, parameters, minimizers, method.
+
+        A model without retrievable source, or a method whose draws are not
+        seeded, is identified by :attr:`run_id` (and a per-run ID) instead.
+        """
+        stats = getattr(self.objective, "stats", None)
+        inputs = [] if stats is None else [s.estimate for s in stats]
+        model = getattr(self.objective, "model", None)
+        identity = None if stats is None else model_identity(model)
+        params = dict(
+            objective=type(self.objective).__name__,
+            use_correlation=getattr(self.objective, "use_correlation", None),
+            param_set=self.param_set.model_dump(mode="json"),
+            minimizer=self.minimizer.model_dump(mode="json"),
+            resample_minimizer=self.resample_minimizer.model_dump(mode="json"),
+            x_name=self.x_name, x=None if self.x is None else [float(v) for v in self.x],
+            sampling=dict(method=self.sampling_info.method, seed=self.sampling_info.seed,
+                          boot_skip=self.sampling_info.boot_skip),
+            method=method,
+            model=identity if identity is not None else dict(run_id=self.run_id),
+        )
+        return derived_ref("fit", inputs, params)
 
     @classmethod
     def from_model(
@@ -669,6 +750,13 @@ class SamplingFit:
                 result, names, free_names, free_idx
             )
 
+            if isinstance(rng, (int, np.integer)) and not isinstance(rng, bool):
+                draws = dict(seed=int(rng))
+            else:
+                import uuid
+
+                # Unseeded draws are not reproducible: this run gets its own ID.
+                draws = dict(run=uuid.uuid4().hex)
             generator = np.random.default_rng(rng)
             n_resamp = self.sampling_info.num_resamplings
             factor = _error_factor(self.sampling_info, n_resamp)
@@ -688,6 +776,7 @@ class SamplingFit:
                 residual_jacobian=jac,
                 cov_singular=cov_singular,
                 is_synthetic=True,
+                method=dict(kind="jacobian_synthetic", n_resamplings=int(n_resamp), draws=draws),
                 n_fits=1,
                 n_failed=0,
                 failures={},
@@ -1145,6 +1234,7 @@ class SamplingFit:
             chisq_arr=chisq_arr,
             cov_source=None,
             is_synthetic=False,
+            method=dict(kind="resampled", n_resamplings=int(n_resamp)),
             n_fits=n_resamp,
             n_failed=len(failures),
             failures=failures,
@@ -1262,24 +1352,29 @@ class SamplingFit:
         trace_path: str | None = None,
         residual_jacobian: np.ndarray | None = None,
         cov_singular: bool = False,
+        method: dict[str, Any] | None = None,
     ) -> FitResult:
         names = self.param_set.names
         free_names = [name for name, spec in self.param_set.values.items() if not spec.fixed]
         n_resamp = param_matrix.shape[1] - 1
         out_info = self._output_sampling_info(n_resamp)
 
+        fit_ref = self._fit_ref(dict(method or {}))
+        joint = self.output_ensemble
+
+        def output(data, info, selector):
+            info._join_ensembles(joint)
+            sampling = SigmondSampling(data=data, observable_info=info, sampling_info=out_info,
+                                       is_complex=False)
+            # Every output of one run is a selection of the run's ref.
+            sampling.__dict__["_estimate"] = derived_ref("fit_output", [fit_ref], selector=selector)
+            return sampling
+
         samplings: list[SigmondSampling] = []
         for i, (name, spec) in enumerate(self.param_set.values.items()):
             obs = spec.observable_info(name)
             obs.ensemble_info = self.ensemble_info
-            samplings.append(
-                SigmondSampling(
-                    data=param_matrix[i],
-                    observable_info=obs,
-                    sampling_info=out_info,
-                    is_complex=False,
-                )
-            )
+            samplings.append(output(param_matrix[i], obs, dict(param=name)))
 
         chi_obs = ObservableInfo(
             name="chi_squared",
@@ -1289,12 +1384,7 @@ class SamplingFit:
             ensemble_info=self.ensemble_info,
             latex_str=r"\chi^2",
         )
-        chi_squared = SigmondSampling(
-            data=chisq_arr,
-            observable_info=chi_obs,
-            sampling_info=out_info,
-            is_complex=False,
-        )
+        chi_squared = output(chisq_arr, chi_obs, dict(output="chi_squared"))
 
         param_stats = SamplingStats(samplings)
         plotter = SamplingPlotter(param_stats)
@@ -1303,6 +1393,10 @@ class SamplingFit:
             if theory_matrix is not None
             else self._theory_stats(param_matrix, out_info)
         )
+        if theory is not None:
+            for i, sampling in enumerate(theory):
+                sampling.__dict__["_estimate"] = derived_ref("fit_output", [fit_ref],
+                                                             selector=dict(theory=i))
 
         return FitResult(
             optimize_result=optimize_result,

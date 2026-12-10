@@ -397,6 +397,21 @@ def info_for_native(native: NativeObservableKey, ensemble_info):
 def decode_metadata(info, attrs: Mapping[str, Any] | None):
     """Upgrade a key-decoded info with its SS metadata (``ObsMeta`` row or legacy attrs).
 
+    A result over several ensembles also gets back its joint ensemble key.
+    """
+    result = _decode_metadata(info, attrs)
+    if attrs and attrs.get("ensemble_key") is not None:
+        from ..identity import EnsembleKey
+
+        if result is info:
+            result = info.copy()
+        result._join_ensembles(EnsembleKey(tuple(str(m) for m in attrs["ensemble_key"])))
+    return result
+
+
+def _decode_metadata(info, attrs: Mapping[str, Any] | None):
+    """Upgrade a key-decoded info with its SS metadata (``ObsMeta`` row or legacy attrs).
+
     Rows the writer tagged with an ``obs_kind`` (including version-1 element
     records) rebuild the registered concrete type, so reads are deterministic
     rather than relying on name heuristics. Untagged rows (old files, Sigmond
