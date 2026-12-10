@@ -10,7 +10,7 @@ from numbers import Integral, Real
 import numpy as np
 
 from .identity import EnsembleKey, canonical, digest
-from .info import INDEP_ENSEMBLE, ObservableInfo, SectorInfo, register_obs_kind
+from .info import INDEP_ENSEMBLE, ComposedInfoView, ObservableInfo, SectorInfo, register_obs_kind
 from .metadata import (
     VERSION, PointObsInfo, _json, _version, generated_name, identity_json,
 )
@@ -134,86 +134,144 @@ DerivedElement.strangeness = property(lambda self: self.sector_info.S)
 DerivedElement.isospin = property(ObservableInfo.isospin.fget)
 
 
-@register_obs_kind("derived")
-class DerivedObsInfo(ObservableInfo):
-    """Arithmetic result, with source context but no energy or pivot claims.
+def _identity_record(info):
+    """The record a derived result's storage name is generated from.
 
-    ``ensemble_key`` is the joint key of a result whose operands span ensembles;
-    it is used only while the info's description is the ``indep`` placeholder.
+    Its context holds the ensemble ID(s), not the description: extents and
+    binning are sample context, and a native header cannot always keep them.
     """
-    def __init__(self, derivation, *, ensemble_info=INDEP_ENSEMBLE, latex_str=None, ensemble_key=None):
-        if not isinstance(derivation, DerivedElement):
-            raise TypeError("derivation must be a DerivedElement")
-        self._derivation = derivation
-        self._join_ensembles(None if ensemble_key is None else EnsembleKey.of(ensemble_key))
-        super().__init__("", ensemble_info=ensemble_info, sector_info=derivation.sector_info, latex_str=latex_str)
-        del self._sector_info
+    key = info._okey
+    return dict(obs_kind="derived", metadata_version=VERSION, derivation=info._association.to_record(),
+                context=dict(index=key.index, op_type=key.contract, re_im=key.component,
+                             ensemble=list(key.ensemble.members)))
 
-    @property
-    def sector_info(self):
-        return self.derivation.sector_info
 
-    @property
-    def derivation(self):
-        return self._derivation
+class _DerivedRole:
+    """How a composed :class:`ObservableInfo` around a :class:`~.keys.DerivedKey` behaves."""
 
-    @property
-    def identity_record(self):
-        """The record the storage name is generated from.
+    obs_kind = "derived"
 
-        Its context holds the ensemble ID(s), not the description: extents and
-        binning are sample context, and a native header cannot always keep them.
-        """
-        return dict(obs_kind="derived", metadata_version=VERSION, derivation=self.derivation.to_record(),
-                    context=dict(index=self.index, op_type=self.op_type, re_im=self.re_im,
-                                 ensemble=list(self.ensemble_key.members)))
-
-    @property
-    def name(self):
-        return generated_name("Derived", self.identity_record)
-
-    @name.setter
-    def name(self, value):
-        if value and value != self.name:
-            raise ValueError("Derived names are generated from their identity records")
-
-    @property
-    def latex_str(self):
-        return self.derivation.latex_str if self._latex_str is None else self._latex_str
-
-    @latex_str.setter
-    def latex_str(self, value):
-        self._latex_str = value
-
-    @property
-    def key(self):
-        """The :class:`~.keys.DerivedKey`: operation, operand identities and context."""
+    @staticmethod
+    def validate(info):
         from .keys import DerivedKey
 
-        d = self.derivation
-        return DerivedKey(self.ensemble_key, d.operation, d.operands, d.sector_info, self.index, self.re_im, self.op_type)
+        key, derivation = info._okey, info._association
+        if not isinstance(key, DerivedKey):
+            raise TypeError("a derived info needs a DerivedKey")
+        if not isinstance(derivation, DerivedElement):
+            raise TypeError("derivation must be a DerivedElement")
+        if (key.operation, key.operands, key.sector) != (derivation.operation, derivation.operands,
+                                                         derivation.sector_info):
+            raise ValueError("the derivation does not match the key")
 
-    def to_attrs(self):
-        attrs = dict(obs_kind=self.obs_kind, metadata_version=VERSION,
-                     derivation=self.derivation.to_record(), operand_labels=list(self.derivation.labels),
-                     identity_record=self.identity_record)
-        if self._latex_str is not None:
-            attrs["latex_str"] = self._latex_str
-        joint = getattr(self, "_ensemble_key", None)
-        if joint is not None:
-            attrs["ensemble_key"] = list(joint.members)
+    @staticmethod
+    def name(info):
+        return generated_name("Derived", _identity_record(info))
+
+    @staticmethod
+    def sector_info(info):
+        return info._association.sector_info
+
+    @staticmethod
+    def default_latex(info):
+        return info._association.latex_str
+
+    @staticmethod
+    def context(info):
+        key = info._okey
+        return dict(index=key.index, op_type=key.contract, re_im=key.component)
+
+    @staticmethod
+    def with_context(info, *, index=None, op_type=None, re_im=None):
+        from dataclasses import replace
+
+        changes = dict(index=index, contract=op_type, component=re_im)
+        info._rekey(replace(info._okey, **{k: v for k, v in changes.items() if v is not None}))
+
+    @staticmethod
+    def on_ensemble(info, ensemble):
+        from dataclasses import replace
+
+        current = info._okey.ensemble
+        if current.is_joint and not ensemble.is_joint and info.ensemble_info.name == INDEP_ENSEMBLE.name:
+            return  # a joint result stays joint while it is described by the placeholder
+        if ensemble != current:
+            info._rekey(replace(info._okey, ensemble=ensemble))
+
+    extras = dict(derivation=lambda info: info._association, identity_record=_identity_record)
+
+    @staticmethod
+    def eq(info, other):
+        return (info.ensemble_info == other.ensemble_info
+                and identity_json(_identity_record(info)) == identity_json(_identity_record(other)))
+
+    @staticmethod
+    def hash(info):
+        return hash(identity_json(_identity_record(info)))
+
+    @staticmethod
+    def repr(info):
+        return f"DerivedObsInfo({info._okey})"
+
+    @staticmethod
+    def public(info):
+        return ("op_type", "re_im", "ensemble_info")
+
+    @staticmethod
+    def to_attrs(info):
+        derivation = info._association
+        attrs = dict(obs_kind="derived", metadata_version=VERSION, derivation=derivation.to_record(),
+                     operand_labels=list(derivation.labels), identity_record=_identity_record(info))
+        if info._latex_str is not None:
+            attrs["latex_str"] = info._latex_str
+        if info._okey.ensemble.is_joint:
+            attrs["ensemble_key"] = list(info._okey.ensemble.members)
         return attrs
 
-    @classmethod
-    def from_attrs(cls, base, attrs):
+
+@register_obs_kind("derived")
+class DerivedObsInfo(metaclass=ComposedInfoView):
+    """An arithmetic result: an :class:`ObservableInfo` around a :class:`~.keys.DerivedKey`.
+
+    It has source context but no energy or pivot claims. The derivation (with
+    operand labels and time conventions) is its analysis association.
+    ``ensemble_key`` is the joint key of a result whose operands span ensembles;
+    it applies only while the info's description is the ``indep`` placeholder.
+    This name is not a subclass: calling it builds an ``ObservableInfo``.
+    """
+
+    @staticmethod
+    def key_type():
+        from .keys import DerivedKey
+
+        return DerivedKey
+
+    @staticmethod
+    def create(derivation, *, ensemble_info=INDEP_ENSEMBLE, latex_str=None, ensemble_key=None,
+               index=0, op_type="n", re_im="re"):
+        from .keys import DerivedKey
+
+        if not isinstance(derivation, DerivedElement):
+            raise TypeError("derivation must be a DerivedElement")
+        ensemble = EnsembleKey.of(ensemble_info)
+        if ensemble_key is not None and ensemble_info.name == INDEP_ENSEMBLE.name:
+            joint = EnsembleKey.of(ensemble_key)
+            ensemble = joint if joint.is_joint else ensemble
+        key = DerivedKey(ensemble, derivation.operation, derivation.operands, derivation.sector_info,
+                         index, re_im, op_type)
+        return ObservableInfo.of(key, association=derivation, ensemble_info=ensemble_info,
+                                 latex_str=latex_str)
+
+    @staticmethod
+    def from_attrs(base, attrs):
         from dataclasses import replace
         _version(attrs, required=True)
         derivation = DerivedElement.from_record(attrs["derivation"])
         derivation = replace(derivation, labels=tuple(attrs.get("operand_labels", ())))
         joint = attrs.get("ensemble_key")
-        result = cls(derivation, ensemble_info=base.ensemble_info, latex_str=attrs.get("latex_str"),
-                     ensemble_key=None if joint is None else EnsembleKey(tuple(str(m) for m in joint)))
-        result.index, result.op_type, result.re_im = base.index, base.op_type, base.re_im
+        result = DerivedObsInfo(derivation, ensemble_info=base.ensemble_info, latex_str=attrs.get("latex_str"),
+                                ensemble_key=None if joint is None else EnsembleKey(tuple(str(m) for m in joint)),
+                                index=base.index, op_type=base.op_type, re_im=base.re_im)
         stored = attrs["identity_record"]
         context = dict(stored.get("context", {}))
         if isinstance(context.get("ensemble"), dict):
@@ -232,12 +290,15 @@ class DerivedObsInfo(ObservableInfo):
             raise ValueError("Derived storage name or identity record contradicts metadata")
         return result
 
-    def __eq__(self, other):
-        return (isinstance(other, DerivedObsInfo) and self.ensemble_info == other.ensemble_info
-                and identity_json(self.identity_record) == identity_json(other.identity_record))
 
-    def __hash__(self):
-        return hash(identity_json(self.identity_record))
+def _register_derived_role():
+    from .info import register_info_role
+    from .keys import DerivedKey
+
+    register_info_role(DerivedKey, _DerivedRole)
+
+
+_register_derived_role()
 
 
 def arithmetic_info(operation, inputs):

@@ -321,8 +321,8 @@ needs only `NativeObservableKey` and can start alongside step 1.
 | 1. Identity contract (done: `c52f0e4`) | Add `EnsembleKey`, the key types built from the existing frozen types, and the `EstimateRef` derivation for imports and user-supplied samples. Give each existing info class computed `.key` and `.estimate` adapters, and rename the native `.key` to `.native_key`. Switch `SigmondData` identity and the collection operations in [observable_collection.py](../sigmondsamplings/observable_collection.py) to (key, estimate). Add `with_data`, `named`, and `reinterpret`. Start warnings on `.data` assignment and on setters of identity fields. | The dropped-estimate and ensemble-hash tests pass. The rename test passes through the snapshot methods. In-place setters still carry the hazard, with a warning, until step 5. Loading one file twice gives equal `SigmondData`. Rebinned data shares a key. `+` concatenates, and dictionary conversion raises on a duplicate key. |
 | 2. Canonical native records (done: `a43c14f`) | Add immutable native component keys and one pairing routine. Route the existing [loader](../sigmondsamplings/io/loader.py), [writer](../sigmondsamplings/io/writer.py), and [metadata table](../sigmondsamplings/io/obsmeta.py) through them while adapting the current constructors. Read version-1 element records. | The simplicity-flag pairing test passes. Eager/lazy pairing agrees. Long/short fixtures, lone Im, duplicate components, and legacy attrs have regression coverage. Discovery reads no samples. |
 | 3. Correlator path (done: `e018564`, `b394bd8`, `2f88838`) | Add family and point keys, operator qualification, `OverlapKey`, and derived pivot IDs. Route the [index](../sigmondsamplings/correlators/index.py), [matrix](../sigmondsamplings/correlators/matrix.py), [pivot](../sigmondsamplings/correlators/pivot.py), and [time-series view](../sigmondsamplings/time_series.py) through one cell metadata path. Retire `AtObsInfo` and the array infos. | The matrix-export test passes. Native import → matrix → pivot diagonal → selection → export preserves both endpoint bindings, source time, component, and refs. Two pivots solved from different data get different IDs, and re-solving one input reproduces its ID. Two pivots with identical native labels coexist in Python, with deterministic ambiguity and export diagnostics. |
-| 4. Energy path, fits, and arithmetic (done: `abed502`, `3d46618`, `5f1d4a7`, part 4 uncommitted) | Derived and prediction series already have family keys from step 3. Map [energy metadata](../sigmondsamplings/energy_levels.py), [collection queries](../sigmondsamplings/observable_collection.py), fit outputs, derived arithmetic, and [PyCalQ import](../sigmondsamplings/io/pycalq.py) onto typed keys and snapshots. Add fit refs, including the persisted-run-ID fallback. Retain existing constructor and accessor spellings as adapters during migration. | Single hadrons, CM/lab energies, shifted and normalized levels, `qcmsq`, and particle assignments round-trip. Two fits of one target on one ensemble survive in one collection. A multi-ensemble fit's outputs carry a joint `EnsembleKey`. Scoped edits have explicit ownership, failed batches leave the original intact, and presentation edits preserve identities. |
-| 5. Native integration and migration | Fold `PointObsInfo` and the other key-bearing info classes into the composed `ObservableInfo`. Run the real and complex Sigmond cases, exercise older files and CLI workflows, and document the move from write-through `obs.update` and in-place edits to the snapshot methods. After the warning period, remove the `.data` setter and mark buffers read-only. Retire the legacy setters and internal equality paths. | The rename test passes with setters removed, and the buffer-alias test passes. Sigmond reads Python output in each exercised native mode and Python reads Sigmond output. Existing energy notebooks keep their filters and groupings. The active research code paths listed under [Tradeoffs](#tradeoffs-and-open-decisions) run without warnings. Any unsupported native capability is documented next to its fixture or validation rule. |
+| 4. Energy path, fits, and arithmetic (done: `abed502`, `3d46618`, `5f1d4a7`, `6bf066a`) | Derived and prediction series already have family keys from step 3. Map [energy metadata](../sigmondsamplings/energy_levels.py), [collection queries](../sigmondsamplings/observable_collection.py), fit outputs, derived arithmetic, and [PyCalQ import](../sigmondsamplings/io/pycalq.py) onto typed keys and snapshots. Add fit refs, including the persisted-run-ID fallback. Retain existing constructor and accessor spellings as adapters during migration. | Single hadrons, CM/lab energies, shifted and normalized levels, `qcmsq`, and particle assignments round-trip. Two fits of one target on one ensemble survive in one collection. A multi-ensemble fit's outputs carry a joint `EnsembleKey`. Scoped edits have explicit ownership, failed batches leave the original intact, and presentation edits preserve identities. |
+| 5. Native integration and migration (in progress) | Fold `PointObsInfo` and the other key-bearing info classes into the composed `ObservableInfo`. Run the real and complex Sigmond cases, exercise older files and CLI workflows, and document the move from write-through `obs.update` and in-place edits to the snapshot methods. After the warning period, remove the `.data` setter and mark buffers read-only. Retire the legacy setters and internal equality paths. | The rename test passes with setters removed, and the buffer-alias test passes. Sigmond reads Python output in each exercised native mode and Python reads Sigmond output. Existing energy notebooks keep their filters and groupings. The active research code paths listed under [Tradeoffs](#tradeoffs-and-open-decisions) run without warnings. Any unsupported native capability is documented next to its fixture or validation rule. |
 
 ### Verification checklist
 
@@ -366,7 +366,8 @@ acceptance check.
 
 ## Implementation status, deviations, and findings
 
-Updated 2026-12-10. Steps 0–4 are implemented on `pycalq-levels-convert`:
+Updated 2026-12-10. Steps 0–4 are committed on `pycalq-levels-convert`, and step 5 is under
+way:
 
 | Commit | Content |
 | --- | --- |
@@ -378,10 +379,20 @@ Updated 2026-12-10. Steps 0–4 are implemented on `pycalq-levels-convert`:
 | `abed502` | Step 4, part 1: typed energy keys and a key-based `EnergyTarget`. |
 | `3d46618` | Step 4, part 2: derived arithmetic keys, operand keys and derived refs. |
 | `5f1d4a7` | Step 4, part 3: validated collection edits, `rebind` and `lookup`. |
-| (uncommitted) | Step 4, part 4: fit refs, fit-parameter keys and joint output ensembles. |
+| `6bf066a` | Step 4, part 4: fit refs, fit-parameter keys and joint output ensembles. |
+| (uncommitted) | Step 5, part 1: points and derived results become composed `ObservableInfo`s. |
 
 Step 4 was split into four parts: energy keys, derived arithmetic, collection edits, and fits.
 The fit part needed no change to `fitting/model_func.py` or `fitting/result.py`.
+
+Step 5 is split by the decisions taken at its start (2026-12-10):
+1. Fold only the generic infos (`PointObsInfo`, `DerivedObsInfo`) into the composed
+   `ObservableInfo`. The energy and correlator classes stay as typed adapters over their keys.
+2. Remove the `.data` setter and the identity setters now, and make buffers read-only.
+3. Migrate the active research scripts (the NN_C103 level builders and the tetraquark
+   `get_data.py`) to the snapshot methods in their own repositories.
+4. Run the live Sigmond oracle with the complex build only, and the golden pivot tests against
+   fixtures taken from `HEAD`. No real-number Sigmond build is installed.
 
 After each commit the full test suite failed on exactly the tests that failed before this
 work, compared by test ID. Those failures come from fixtures or a `sigmond_query` missing in
@@ -512,6 +523,18 @@ the development environment.
     - The joint ensemble key moved from `DerivedObsInfo` to `ObservableInfo`
       (`ensemble_key`), so any info described by `indep` can carry one. Every kind persists it
       as an `ensemble_key` attr, and the decoder restores it.
+11. **Composed infos (step 5, part 1).**
+    - `ObservableInfo.of(key, association=..., ensemble_info=..., latex_str=...)` builds an
+      info around a stored key. A `PointKey` or `DerivedKey` gives a composed info whose
+      family descriptor or derivation is its `association`; a `NamedKey` gives a plain info.
+    - What depends on the key type (generated name, context fields, default label, records,
+      equality) lives in a role registered per key type by `metadata.py` and `arithmetic.py`.
+      `type(info)` is `ObservableInfo` for both.
+    - `PointObsInfo` and `DerivedObsInfo` remain as names, not subclasses. Calling them, or
+      `PointObsInfo.of`, builds an `ObservableInfo`, and `isinstance` tests the stored key's
+      type. Their obs kinds and records are unchanged, so files written before still load.
+    - A composed info refuses attributes other than its context fields, display label and
+      ensemble description, and its sector comes from its key.
 
 ### Known gaps
 

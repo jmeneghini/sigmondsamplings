@@ -12,7 +12,14 @@ from dataclasses import dataclass, field, fields
 from numbers import Integral
 from typing import TYPE_CHECKING
 
-from .info import INDEP_ENSEMBLE, EnsembleInfo, ObservableInfo, SectorInfo, register_obs_kind
+from .info import (
+    INDEP_ENSEMBLE,
+    ComposedInfoView,
+    EnsembleInfo,
+    ObservableInfo,
+    SectorInfo,
+    register_obs_kind,
+)
 
 if TYPE_CHECKING:
     from .correlators.keys import CorrelatorInfo
@@ -491,40 +498,126 @@ def _family_elements():
     return (EffectiveEnergyInfo, SeriesInfo, DerivedElement, PredictionSeriesInfo)
 
 
+class _PointRole:
+    """How a composed :class:`ObservableInfo` around a :class:`~.keys.PointKey` behaves."""
+
+    obs_kind = "point"
+
+    @staticmethod
+    def validate(info):
+        from .keys import PointKey
+
+        key, element = info._okey, info._association
+        if not isinstance(key, PointKey):
+            raise TypeError("a point info needs a PointKey")
+        if not isinstance(element, _family_elements()):
+            raise TypeError("a point info needs a registered immutable element")
+        if element.series_key(info.ensemble_info) != key.family:
+            raise ValueError("the element does not name the key's family")
+
+    @staticmethod
+    def name(info):
+        from .identity import canonical
+
+        return generated_name(_prefix(info._okey.family), canonical(info._okey))
+
+    @staticmethod
+    def sector_info(info):
+        return info._association.sector_info
+
+    @staticmethod
+    def default_latex(info):
+        from .labels import coordinate_label
+
+        return coordinate_label(info._association.latex_str, info._okey.value)
+
+    @staticmethod
+    def context(info):
+        key = info._okey
+        return dict(index=key.index, op_type=key.op_type, re_im=key.component)
+
+    @staticmethod
+    def with_context(info, *, index=None, op_type=None, re_im=None):
+        from dataclasses import replace
+
+        changes = dict(index=index, op_type=op_type, component=re_im)
+        info._rekey(replace(info._okey, **{k: v for k, v in changes.items() if v is not None}))
+
+    @staticmethod
+    def on_ensemble(info, ensemble):
+        from .keys import on_ensemble
+
+        if ensemble != info._okey.ensemble:
+            info._rekey(on_ensemble(info._okey, ensemble))
+
+    extras = dict(element=lambda info: info._association, coord=lambda info: info._okey.coord,
+                  value=lambda info: info._okey.value, time=lambda info: info._okey.time,
+                  rot_idx=lambda info: info._association.rot_idx)
+
+    @staticmethod
+    def eq(info, other):
+        return info._okey == other._okey and info.ensemble_info == other.ensemble_info
+
+    @staticmethod
+    def hash(info):
+        return hash(info._okey)
+
+    @staticmethod
+    def repr(info):
+        return f"PointObsInfo({info._okey})"
+
+    @staticmethod
+    def public(info):
+        return ("op_type", "re_im", "ensemble_info", "coord", "value", "time")
+
+    @staticmethod
+    def to_attrs(info):
+        from .identity import digest
+
+        attrs = dict(obs_kind="point", metadata_version=VERSION, coord=info.coord,
+                     value=info.value, element=info.element.to_record(), point_key=digest(info._okey))
+        if info._latex_str is not None:
+            attrs["latex_str"] = info._latex_str
+        attrs.update(_element_labels(info.element))
+        return attrs
+
+
 @register_obs_kind("point", "at")
-class PointObsInfo(ObservableInfo):
-    """One point of a family, identified by its :class:`~.keys.PointKey`.
+class PointObsInfo(metaclass=ComposedInfoView):
+    """A point of a family: an :class:`ObservableInfo` around a :class:`~.keys.PointKey`.
 
     The key comes from the family's ``.at()``: the family key (an effective
     energy, a generic or derived series, or a prediction series), the bound
     coordinate and value, and the point's index, type and represented part.
-    The family's descriptor (``element``) rides along as an analysis
-    association: it holds what is not identity, such as an effective energy's
-    known target and the presentation labels. It must name the key's family.
+    The family's descriptor (``element``) is the info's analysis association: it
+    holds what is not identity, such as an effective energy's known target and
+    the presentation labels. It must name the key's family.
 
-    ``PointObsInfo.of(element, coord, value, ...)`` builds both from a
-    descriptor. Records written as obs kind ``"at"`` (metadata version 1) still
-    load; they are verified against their stored identity record and storage
-    name, and get the point key's generated name.
+    This name is not a subclass: ``PointObsInfo(key, element=...)`` and
+    ``PointObsInfo.of(element, coord, value, ...)`` build an ``ObservableInfo``,
+    and ``isinstance(info, PointObsInfo)`` tests for a point key. Records written
+    as obs kind ``"at"`` (metadata version 1) still load; they are verified
+    against their stored identity record and storage name, and get the point
+    key's generated name.
     """
 
-    def __init__(self, key, *, element, ensemble_info=INDEP_ENSEMBLE, latex_str=None):
-        from .identity import EnsembleKey
+    @staticmethod
+    def key_type():
+        from .keys import PointKey
+
+        return PointKey
+
+    @staticmethod
+    def create(key, *, element, ensemble_info=INDEP_ENSEMBLE, latex_str=None):
         from .keys import PointKey
 
         if not isinstance(key, PointKey):
             raise TypeError("a PointObsInfo needs a PointKey")
-        if not isinstance(element, _family_elements()):
-            raise TypeError("a PointObsInfo needs a registered immutable element")
-        if EnsembleKey.of(ensemble_info) != key.ensemble:
-            raise ValueError("the sample context's ensemble differs from the key's")
-        if element.series_key(ensemble_info) != key.family:
-            raise ValueError("the element does not name the key's family")
-        self.__dict__.update(_key=key, _element=element, _ensemble_info=ensemble_info,
-                             _latex_str=latex_str)
+        return ObservableInfo.of(key, association=element, ensemble_info=ensemble_info,
+                                 latex_str=latex_str)
 
-    @classmethod
-    def of(cls, element, coord, value, *, ensemble_info=INDEP_ENSEMBLE, index=0, op_type="n",
+    @staticmethod
+    def of(element, coord, value, *, ensemble_info=INDEP_ENSEMBLE, index=0, op_type="n",
            re_im="re", latex_str=None):
         """The point of ``element``'s family at ``coord=value``."""
         if not isinstance(element, _family_elements()):
@@ -535,143 +628,19 @@ class PointObsInfo(ObservableInfo):
 
         family = element.series_key(ensemble_info)
         key = PointKey(family.ensemble, family, coord, value, index, op_type, re_im)
-        return cls(key, element=element, ensemble_info=ensemble_info, latex_str=latex_str)
+        return ObservableInfo.of(key, association=element, ensemble_info=ensemble_info,
+                                 latex_str=latex_str)
 
-    # -- identity --------------------------------------------------------------
-
-    @property
-    def key(self):
-        return self._key
-
-    def _rekey(self, **changes):
-        from dataclasses import replace
-
-        self.__dict__["_key"] = replace(self._key, **changes)
-
-    @property
-    def name(self):
-        from .identity import canonical
-
-        return generated_name(_prefix(self._key.family), canonical(self._key))
-
-    @name.setter
-    def name(self, value):
-        if value != "" and value != self.name:
-            raise ValueError("point names are generated from their keys")
-
-    @property
-    def index(self):
-        return self._key.index
-
-    @index.setter
-    def index(self, value):
-        self._rekey(index=int(value))
-
-    @property
-    def op_type(self):
-        return self._key.op_type
-
-    @op_type.setter
-    def op_type(self, value):
-        self._rekey(op_type=value)
-
-    @property
-    def re_im(self):
-        return self._key.component
-
-    @re_im.setter
-    def re_im(self, value):
-        self._rekey(component=value)
-
-    @property
-    def ensemble_info(self):
-        return self._ensemble_info
-
-    @ensemble_info.setter
-    def ensemble_info(self, value):
-        from .identity import EnsembleKey
-        from .keys import on_ensemble
-
-        self.__dict__["_ensemble_info"] = value
-        ensemble = EnsembleKey.of(value)
-        if ensemble != self._key.ensemble:
-            self.__dict__["_key"] = on_ensemble(self._key, ensemble)
-
-    # -- family and coordinate -------------------------------------------------
-
-    @property
-    def element(self):
-        return self._element
-
-    @property
-    def coord(self):
-        return self._key.coord
-
-    @property
-    def value(self):
-        return self._key.value
-
-    @property
-    def time(self):
-        return self._key.time
-
-    @property
-    def sector_info(self):
-        return self._element.sector_info
-
-    @property
-    def rot_idx(self):
-        return self._element.rot_idx
-
-    @property
-    def latex_str(self):
-        if self._latex_str is not None:
-            return self._latex_str
-        from .labels import coordinate_label
-
-        return coordinate_label(self._element.latex_str, self.value)
-
-    @latex_str.setter
-    def latex_str(self, value):
-        self.__dict__["_latex_str"] = value
-
-    def __eq__(self, other):
-        return (isinstance(other, PointObsInfo) and self._key == other._key
-                and self._ensemble_info == other._ensemble_info)
-
-    def __hash__(self):
-        return hash(self._key)
-
-    def __repr__(self):
-        return f"PointObsInfo({self._key})"
-
-    # -- persistence -----------------------------------------------------------
-
-    def to_attrs(self):
-        from .identity import digest
-
-        attrs = dict(obs_kind=self.obs_kind, metadata_version=VERSION, coord=self.coord,
-                     value=self.value, element=self._element.to_record(), point_key=digest(self._key))
-        if self._latex_str is not None:
-            attrs["latex_str"] = self._latex_str
-        attrs.update(_element_labels(self._element))
-        return attrs
-
-    def public_attributes(self):
-        return dict(super().public_attributes(), op_type=self.op_type, re_im=self.re_im,
-                    ensemble_info=self.ensemble_info, coord=self.coord, value=self.value,
-                    time=self.time)
-
-    @classmethod
-    def from_attrs(cls, base, attrs):
+    @staticmethod
+    def from_attrs(base, attrs):
         from .identity import digest
 
         legacy = attrs.get("obs_kind") == "at"
         _version(attrs, required=True)
         element = _labeled_element(element_from_record(attrs["element"]), attrs)
-        result = cls.of(element, attrs["coord"], attrs["value"], ensemble_info=base.ensemble_info,
-                        index=base.index, op_type=base.op_type, re_im=base.re_im,
-                        latex_str=attrs.get("latex_str"))
+        result = PointObsInfo.of(element, attrs["coord"], attrs["value"], ensemble_info=base.ensemble_info,
+                                 index=base.index, op_type=base.op_type, re_im=base.re_im,
+                                 latex_str=attrs.get("latex_str"))
         if legacy:
             record = dict(obs_kind="at", metadata_version=VERSION, coord=result.coord,
                           value=result.value, element=element.to_record(),
@@ -687,6 +656,16 @@ class PointObsInfo(ObservableInfo):
         if result.name != base.name:
             raise ValueError("Point storage name contradicts its identity key")
         return result
+
+
+def _register_point_role():
+    from .info import register_info_role
+    from .keys import PointKey
+
+    register_info_role(PointKey, _PointRole)
+
+
+_register_point_role()
 
 
 def series_parent_record(info):
