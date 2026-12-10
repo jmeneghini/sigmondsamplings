@@ -44,6 +44,7 @@ import xarray as xr
 
 from ..bins import _block_resample
 from ..data import SigmondData, _kind_cls
+from ..identity import EstimateRef, buffer_digest, derived_ref
 from ..info import EnsembleInfo, SamplingInfo
 from ..lazy import materialize, stack_data
 from ..sampling_array import ArrayObsInfo
@@ -207,6 +208,25 @@ class _Assembled:
     times: list[int]
     omitted: list[int]
     form: tuple[bool, bool]
+    refs: np.ndarray  # (T, n_cells) object: each cell's estimate ref
+    vev_refs: list[EstimateRef] | None
+
+
+def _sampling_params(sampling_info: SamplingInfo) -> dict:
+    return dict(method=sampling_info.method, num_resamplings=sampling_info.num_resamplings,
+                seed=sampling_info.seed, boot_skip=sampling_info.boot_skip,
+                extra=sampling_info.extra_params)
+
+
+def _gathered_ref(obs_refs, d: int, f: int) -> EstimateRef | None:
+    """The ref of a cell read from its own record ``d`` and/or its flipped record ``f``."""
+    if d >= 0 and f >= 0:
+        return derived_ref("hermitian_average", [obs_refs[d], obs_refs[f]])
+    if d >= 0:
+        return obs_refs[d]
+    if f >= 0:
+        return derived_ref("flip", [obs_refs[f]])
+    return None
 
 
 class _Request:
@@ -558,11 +578,18 @@ def _assemble(
         other *= 0.5
         flat[both] = other
 
+    obs_refs = [obs.estimate for obs in obs_list]
+    refs = np.empty((n_t, n_c), dtype=object)
+    for idx in np.ndindex(n_t, n_c):
+        refs[idx] = _gathered_ref(obs_refs, direct[idx], flip[idx])
+
     v = None
+    vev_refs = None
     if derived or include_vevs:
         vev_obs = [index._vev(op) for op in ops]
         _check_not_lone_imaginary(vev_obs)
         v = stack_data(vev_obs)
+        vev_refs = [obs.estimate for obs in vev_obs]
 
     out_sampling = index.sampling_info
     if index.is_bins and sampling_info is not None:
@@ -572,12 +599,27 @@ def _assemble(
         else:
             buf, v = _joint_resample([buf, v], index.ensemble_info, sampling_info)
         out_sampling = sampling_info
+        params = _sampling_params(sampling_info)
+        refs = _map_refs(refs, lambda r: derived_ref("resample", [r], params))
+        if vev_refs is not None:
+            vev_refs = [derived_ref("resample", [r], params) for r in vev_refs]
     if derived:
         ci = np.array([i for i, _ in cells])
         cj = np.array([j for _, j in cells])
         buf = buf - v[ci][None] * np.conj(v[cj])[None]
+        for t, c in np.ndindex(n_t, n_c):
+            if refs[t, c] is not None:
+                refs[t, c] = derived_ref(
+                    "subtract_vev", [refs[t, c], vev_refs[ci[c]], vev_refs[cj[c]]])
 
-    return _Assembled(buf, has_d, v, out_sampling, chosen, omitted, form)
+    return _Assembled(buf, has_d, v, out_sampling, chosen, omitted, form, refs, vev_refs)
+
+
+def _map_refs(refs: np.ndarray, fn) -> np.ndarray:
+    out = np.empty(refs.shape, dtype=object)
+    for idx in np.ndindex(refs.shape):
+        out[idx] = None if refs[idx] is None else fn(refs[idx])
+    return out
 
 
 def _joint_resample(parts, ensemble_info, sampling_info) -> list[np.ndarray]:
@@ -623,16 +665,20 @@ def assemble(
     if info.hermitian:
         buf = np.empty((n_t, n, n, a.buf.shape[-1]), dtype=a.buf.dtype)
         stored_mask = np.empty((n_t, n, n), dtype=bool)
+        refs = np.empty((n_t, n, n), dtype=object)
         for c, (i, j) in enumerate(cells):
             buf[:, i, j] = a.buf[:, c]
             stored_mask[:, i, j] = a.stored[:, c]
+            refs[:, i, j] = a.refs[:, c]
             if i != j:
                 buf[:, j, i] = a.buf[:, c].conj()
+                refs[:, j, i] = _map_refs(a.refs[:, c], lambda r: derived_ref("conjugate", [r]))
                 series = index._lookup(ops[j], ops[i], *a.form)
                 stored_mask[:, j, i] = [t in series for t in a.times]
     else:
         buf = a.buf.reshape(n_t, n, n, a.buf.shape[-1])
         stored_mask = a.stored.reshape(n_t, n, n)
+        refs = a.refs.reshape(n_t, n, n)
     bindings = _index_qualifications(index, ops, cells, a.form, include_vevs and a.vevs is not None)
     values = _kind_cls(a.sampling_info)._from_parts(
         buf,
@@ -642,8 +688,10 @@ def assemble(
         (TIME, SINK, SOURCE),
         {TIME: a.times, SINK: coords, SOURCE: coords},
         _matrix_infos(ops, a.times, info.hermitian, info.subtract_vev, ens, bindings),
+        refs,
     )
-    vevs = None if a.vevs is None else _vev_array(ops, a.vevs, a.sampling_info, ens, bindings)
+    vevs = None if a.vevs is None else _vev_array(
+        ops, a.vevs, a.sampling_info, ens, bindings, a.vev_refs)
     stored = xr.DataArray(
         stored_mask,
         dims=(TIME, SINK, SOURCE),
@@ -676,7 +724,7 @@ def _index_qualifications(index, ops, cells, form, vevs: bool) -> dict:
     return _qualifications(entries, "matrix assembly")
 
 
-def _vev_array(ops, buf, sampling_info, ens, bindings=None) -> SigmondData:
+def _vev_array(ops, buf, sampling_info, ens, bindings=None, refs=None) -> SigmondData:
     return _kind_cls(sampling_info)._from_parts(
         buf,
         ArrayObsInfo("vevs", ensemble_info=ens),
@@ -685,7 +733,15 @@ def _vev_array(ops, buf, sampling_info, ens, bindings=None) -> SigmondData:
         (OPERATOR,),
         {OPERATOR: [op.coordinate for op in ops]},
         _vev_infos(ops, ens, bindings),
+        None if refs is None else _object_array(refs),
     )
+
+
+def _object_array(items) -> np.ndarray:
+    out = np.empty(len(items), dtype=object)
+    for k, item in enumerate(items):
+        out[k] = item
+    return out
 
 
 def assemble_correlator(
@@ -714,6 +770,7 @@ def assemble_correlator(
         (TIME,),
         {TIME: a.times},
         _cell_infos([corr], a.times, hermitian, subtract_vev, ens, bindings)[:, 0],
+        a.refs[:, 0],
     )
 
 
@@ -994,11 +1051,14 @@ class CorrelatorMatrix:
         return self._transform(coefficients, operators, name=name)
 
     def _transform(self, coefficients, operators=None, *, name="ROT", canonical_hermitian=False,
-                   bindings=None):
+                   bindings=None, provenance: Sequence[EstimateRef] = ()):
         """Shared basis/metadata transformation, with private pivot canonicalization.
 
         An exact unit selection keeps an operator's qualification; any other
         column takes ``bindings[coordinate]`` (a pivot's rotated modes), else none.
+        A cell copied by unit selections keeps its estimate ref; any other cell's
+        ref is derived from the input matrix, ``T`` and ``provenance`` (a pivot's
+        ref), selected by the cell's labels.
         """
         from .operators import parse_operator
 
@@ -1037,7 +1097,7 @@ class CorrelatorMatrix:
 
         ens = self.values.ensemble_info
 
-        def wrap(data, original, dims, labels, infos):
+        def wrap(data, original, dims, labels, infos, refs):
             return _kind_cls(original.sampling_info)._from_parts(
                 data,
                 original.observable_info,
@@ -1046,6 +1106,7 @@ class CorrelatorMatrix:
                 dims,
                 labels,
                 infos,
+                refs,
             )
 
         from ._kernels import rotate_matrix
@@ -1060,21 +1121,46 @@ class CorrelatorMatrix:
                 new_bindings[coords[k]] = self.bindings.get(self.operators[positions[0]].coordinate)
             else:
                 new_bindings[coords[k]] = given.get(coords[k])
+        unit = [None] * len(ops)
+        if not canonical_hermitian:
+            for k, column in enumerate(T.T):
+                positions = np.flatnonzero(column)
+                if len(positions) == 1 and column[positions[0]] == 1:
+                    unit[k] = int(positions[0])
+        params = dict(coefficients=buffer_digest(T), canonical_hermitian=canonical_hermitian)
+        inputs = [self.values.estimate, *provenance]
+        old_refs = self.values.cell_estimates
+        refs = np.empty((len(self.times), len(ops), len(ops)), dtype=object)
+        for t, a, b in np.ndindex(refs.shape):
+            if unit[a] is not None and unit[b] is not None:
+                refs[t, a, b] = old_refs[t, unit[a], unit[b]]
+            else:
+                refs[t, a, b] = derived_ref("transform", inputs, params,
+                                            selector=[self.times[t], coords[a], coords[b]])
         c = wrap(
             data,
             self.values,
             (TIME, SINK, SOURCE),
             {TIME: list(self.times), SINK: coords, SOURCE: coords},
             _matrix_infos(ops, self.times, new_info.hermitian, new_info.subtract_vev, ens, new_bindings),
+            refs,
         )
         vevs = None
         if self.vevs is not None:
+            old_vev_refs = self.vevs.cell_estimates
+            vev_inputs = [self.vevs.estimate, *provenance]
+            vev_refs = _object_array([
+                old_vev_refs[unit[k]] if unit[k] is not None
+                else derived_ref("transform", vev_inputs, params, selector=[coords[k]])
+                for k in range(len(ops))
+            ])
             vevs = wrap(
                 _contract(self.vevs.data, T.conj(), 0),
                 self.vevs,
                 (OPERATOR,),
                 {OPERATOR: coords},
                 _vev_infos(ops, ens, new_bindings),
+                vev_refs,
             )
 
         if self.transformation is None:

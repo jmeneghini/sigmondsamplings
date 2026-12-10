@@ -198,11 +198,24 @@ def _build(
     dims: tuple[str, ...],
     coords: dict | None,
     infos: np.ndarray | None,
+    cell_refs: np.ndarray | None = None,
 ) -> SigmondData:
     """Build an N-D object, or a 0-d one (from the single info) when ``dims`` is empty."""
     if not dims:
-        return cls._from_parts(buf, infos[()], sampling_info, is_complex)
-    return cls._from_parts(buf, obs_info, sampling_info, is_complex, dims, coords, infos)
+        out = cls._from_parts(buf, infos[()], sampling_info, is_complex)
+        if cell_refs is not None and cell_refs[()] is not None:
+            out.__dict__["_estimate"] = cell_refs[()]
+        return out
+    return cls._from_parts(buf, obs_info, sampling_info, is_complex, dims, coords, infos, cell_refs)
+
+
+def _refs_of(obj: SigmondData) -> np.ndarray:
+    """``obj``'s known per-cell refs (``None`` where unknown); a single observable's own."""
+    if not obj.ndim:
+        return obj.cell_estimates
+    if obj._cell_refs is None:
+        return np.full(obj.shape, None, dtype=object)
+    return obj._cell_refs
 
 
 def from_data(
@@ -331,9 +344,11 @@ def from_samplings(
     is_complex = any(s.is_complex for s in flat)
     buf = np.empty(shape + (first.num_samples,), dtype=complex if is_complex else float)
     infos = np.empty(shape, dtype=object)
+    refs = np.empty(shape, dtype=object)
     for idx, samp in zip(np.ndindex(*shape), flat):
         buf[idx] = np.asarray(samp)
         infos[idx] = samp.observable_info
+        refs[idx] = samp.estimate
 
     dims = (
         tuple(dim_names) if dim_names is not None else tuple(f"dim_{i}" for i in range(len(shape)))
@@ -341,7 +356,8 @@ def from_samplings(
     if len(dims) != len(shape):
         raise ValueError(f"dim_names length ({len(dims)}) must match nesting depth ({len(shape)})")
     array_info = _coerce_array_obs_info(obs_info, first.observable_info.ensemble_info)
-    return target._from_parts(buf, array_info, first.sampling_info, is_complex, dims, coords, infos)
+    return target._from_parts(
+        buf, array_info, first.sampling_info, is_complex, dims, coords, infos, refs)
 
 
 def from_collection(
@@ -430,6 +446,7 @@ def from_collection(
     buf = np.broadcast_to(sentinel_data, shape + (n_samples,)).astype(dtype, copy=True)
     filled = np.zeros(shape, dtype=bool)
     infos = np.empty(shape, dtype=object)
+    refs = np.full(shape, None, dtype=object)
 
     for samp, row in zip(collection, keys):
         idx = tuple(index_lookup[a][v] for a, v in enumerate(row))
@@ -440,6 +457,7 @@ def from_collection(
             )
         buf[idx] = np.asarray(samp)
         infos[idx] = samp.observable_info
+        refs[idx] = samp.estimate
         filled[idx] = True
 
     if missing == "raise" and not filled.all():
@@ -469,6 +487,7 @@ def from_collection(
         tuple(shape_by),
         {attr: coords_per_axis[a] for a, attr in enumerate(shape_by)},
         infos,
+        refs,
     )
 
 
@@ -496,6 +515,9 @@ def _from_xr(template: SigmondData, x: xr.DataArray) -> SigmondData:
     dims = tuple(x.dims[:-1])
     cells = np.asarray(x.coords[_CELL_COORD].values).reshape(x.shape[:-1])
     infos = template.infos.reshape(-1)[cells]
+    refs = None
+    if template._cell_refs is not None:
+        refs = np.asarray(template._cell_refs.reshape(-1)[cells], dtype=object).reshape(cells.shape)
     if not dims:
         infos = np.asarray(infos, dtype=object).reshape(())
     coords = {d: x.indexes[d].values for d in dims if d in x.indexes}
@@ -519,6 +541,7 @@ def _from_xr(template: SigmondData, x: xr.DataArray) -> SigmondData:
         dims,
         coords,
         infos,
+        refs,
     )
 
 
@@ -582,6 +605,7 @@ def transpose(obj: SigmondData, *dims: str) -> SigmondData:
         tuple(dims),
         dict(obj.coords),
         np.transpose(obj.infos, perm),
+        None if obj._cell_refs is None else np.transpose(obj._cell_refs, perm),
     )
 
 
@@ -594,7 +618,8 @@ def rename_dims(obj: SigmondData, mapping: Mapping[str, str]) -> SigmondData:
         raise ValueError(f"renaming {obj.dims} with {dict(mapping)} gives invalid dims {dims}")
     coords = {mapping.get(d, d): v for d, v in obj.coords.items()}
     return _kind_cls(obj.sampling_info)._from_parts(
-        obj.data, obj.observable_info, obj.sampling_info, obj.is_complex, dims, coords, obj.infos
+        obj.data, obj.observable_info, obj.sampling_info, obj.is_complex, dims, coords, obj.infos,
+        obj._cell_refs,
     )
 
 
@@ -637,6 +662,7 @@ def diagonal(obj: SigmondData, dim1: str, dim2: str, new_dim: str = "diagonal") 
         dims,
         coords,
         take(obj.infos),
+        None if obj._cell_refs is None else take(obj._cell_refs),
     )
 
 
@@ -702,18 +728,12 @@ def apply_matrix(
 def to_collection(obj: SigmondData):
     """Flatten to a SingleEnsembleCollection of single observables, row-major.
 
-    The cells are views into ``obj.data`` (treated as immutable).
+    The cells are views into ``obj.data`` (treated as immutable). Each keeps its
+    cell's estimate ref (see :attr:`SigmondData.cell_estimates`).
     """
     from .ensemble_collection import SingleEnsembleCollection
 
-    cls = _kind_cls(obj.sampling_info)
-    infos = obj.infos
-    return SingleEnsembleCollection(
-        [
-            cls._from_parts(obj.data[idx], infos[idx], obj.sampling_info, obj.is_complex)
-            for idx in np.ndindex(*obj.shape)
-        ]
-    )
+    return SingleEnsembleCollection([obj._cell(idx) for idx in np.ndindex(*obj.shape)])
 
 
 # ---------------------------------------------------------------------------
@@ -806,7 +826,8 @@ def _check_concat_compatible(arrays: Sequence[SigmondData]) -> SigmondData:
     return ref
 
 
-def _joined(arrays: Sequence[SigmondData], x: xr.DataArray, infos: np.ndarray) -> SigmondData:
+def _joined(arrays: Sequence[SigmondData], x: xr.DataArray, infos: np.ndarray,
+            refs: np.ndarray) -> SigmondData:
     """Finish a concatenate/stack: apply the shared-or-mixed array-info policy."""
     ref = arrays[0]
     array_infos = [a.observable_info for a in arrays]
@@ -826,6 +847,7 @@ def _joined(arrays: Sequence[SigmondData], x: xr.DataArray, infos: np.ndarray) -
         dims,
         {d: x.indexes[d].values for d in dims if d in x.indexes},
         infos,
+        refs,
     )
 
 
@@ -840,8 +862,10 @@ def _concatenate(arrays, axis=0, **_):
         coords="minimal",
         compat="override",
     )
-    infos = np.concatenate([a.infos for a in arrays], axis=ref.dims.index(dim))
-    return _joined(arrays, x, infos)
+    axis = ref.dims.index(dim)
+    infos = np.concatenate([a.infos for a in arrays], axis=axis)
+    refs = np.concatenate([_refs_of(a) for a in arrays], axis=axis)
+    return _joined(arrays, x, infos, refs)
 
 
 def stack(arrays, axis: int = 0, dim_name: str = "stack", coords: Sequence | None = None):
@@ -864,7 +888,8 @@ def stack(arrays, axis: int = 0, dim_name: str = "stack", coords: Sequence | Non
     if coords is not None:
         x = x.assign_coords({dim_name: list(coords)})
     infos = np.stack([a.infos for a in arrays], axis=axis)
-    return _joined(arrays, x, infos)
+    refs = np.stack([_refs_of(a) for a in arrays], axis=axis)
+    return _joined(arrays, x, infos, refs)
 
 
 def _unique_dim_name(arrays: Sequence[SigmondData], base: str = "stack") -> str:
@@ -904,6 +929,8 @@ class _ArrayAttributeAccessor:
     def _cell(self, idx: tuple[int, ...]) -> SigmondData:
         """A single observable that *views* the underlying buffer at ``idx``."""
         a = self._array
+        if a.ndim:
+            return a._cell(idx)
         return _kind_cls(a.sampling_info)._from_parts(
             a.data[idx], a.infos[idx], a.sampling_info, a.is_complex
         )

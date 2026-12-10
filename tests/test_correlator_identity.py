@@ -170,6 +170,61 @@ def test_import_matrix_pivot_selection_export_keeps_qualifications(tmp_path, laz
     assert {o.observable_info.key for o in again} <= set(original)
 
 
+def _roots(ref, imported):
+    """The imported refs that ``ref`` was derived from (itself, if imported)."""
+    if ref in imported:
+        return {ref}
+    return set().union(*(_roots(r, imported) for r in ref.inputs)) if ref.inputs else set()
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+def test_import_matrix_pivot_selection_export_keeps_estimate_refs(tmp_path, lazy):
+    matrix, _ = spectrum(noise=0.001)
+    path = write(tmp_path / "input.hdf5",
+                 matrix.to_collection(include_vevs=False, upper_triangle_only=True))
+    loader = SigmondLoader(str(path), lazy=lazy)
+    imported = {o.observable_info.key: o.estimate for o in loader.observables}
+    ops = matrix.operators
+
+    # Every stored cell leaves with the ref it was read with; the mirrored cells
+    # are derived from it.
+    reassembled = loader.correlators.matrix(ops)
+    exported = {o.observable_info.key: o.estimate for o in reassembled.to_collection()}
+    assert {k: exported[k] for k in imported} == imported
+    for key, ref in exported.items():
+        if key not in imported:
+            assert ref.producer == "derived" and _roots(ref, set(imported.values()))
+
+    # Eager and lazy loads of one file agree, so the pivot solved from either has one ID.
+    other = SigmondLoader(str(path), lazy=not lazy).correlators.matrix(ops)
+    assert other.values.estimate == reassembled.values.estimate
+    p = solve(reassembled)
+    assert p.identifier == solve(other).identifier
+
+    # Selection and the real diagonal keep the refs.
+    picked = list(reversed(ops[1:]))
+    selected = reassembled.select(picked)
+    for o in selected.to_collection():
+        assert o.estimate == exported[o.observable_info.key]
+    diagonal = reassembled.diagonal(component="real")
+    for o in diagonal.to_collection():
+        roots = _roots(o.estimate, set(imported.values()))
+        assert len(roots) == 1 and roots <= set(imported.values())
+
+    # Rotated cells are derived from the input and the pivot, reproducibly, and
+    # selection, the diagonal and export keep them.
+    rotated = p.rotate(reassembled)
+    again = solve(other).rotate(other)
+    assert np.array_equal(rotated.values.cell_estimates, again.values.cell_estimates)
+    cell = rotated.values.cell_estimates[0, 0, 0]
+    assert p.ref in cell.inputs and reassembled.values.estimate in cell.inputs
+    sub = rotated.select(list(reversed(rotated.operators)))
+    rot_refs = {o.observable_info.key: o.estimate for o in rotated.to_collection()}
+    assert all(o.estimate == rot_refs[o.observable_info.key] for o in sub.to_collection())
+    diag = sub.diagonal(component="real")
+    assert all(_roots(o.estimate, set(rot_refs.values())) for o in diag.to_collection())
+
+
 def test_two_pivots_with_identical_labels_coexist_with_diagnostics(tmp_path):
     a, _ = spectrum(noise=0.001)
     b, _ = spectrum(noise=0.002)

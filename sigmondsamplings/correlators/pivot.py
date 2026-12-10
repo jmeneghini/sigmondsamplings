@@ -589,8 +589,10 @@ class SinglePivot:
         pivot_id = self.identifier
         bindings = {op.coordinate: RotationBinding(pivot_id, index)
                     for index, op in enumerate(self.rotated_operators)}
+        provenance = () if self.ref is None else (self.ref,)
         rotated = ordered._transform(coefficients, self.rotated_operators, canonical_hermitian=True,
-                                     bindings=bindings)._replace(numeric_type=numeric_type)
+                                     bindings=bindings, provenance=provenance,
+                                     )._replace(numeric_type=numeric_type)
         if matrix.info.subtract_vev or not self.vev_rephased:
             return rotated._replace(vevs=None)
         if rotated.vevs is not None:

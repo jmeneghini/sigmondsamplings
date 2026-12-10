@@ -96,6 +96,7 @@ class SigmondData:
     _dims: tuple[str, ...] = ()
     _coords: Mapping[str, np.ndarray] = _NO_COORDS
     _infos: np.ndarray | None = None
+    _cell_refs: np.ndarray | None = None
 
     # ------------------------------------------------------------------
     # Construction
@@ -111,8 +112,13 @@ class SigmondData:
         dims: tuple[str, ...] = (),
         coords: Mapping[str, Any] | None = None,
         infos: np.ndarray | None = None,
+        cell_refs: np.ndarray | None = None,
     ) -> SigmondData:
-        """Trusted constructor for any shape; bypasses the 0-d ``__init__`` checks."""
+        """Trusted constructor for any shape; bypasses the 0-d ``__init__`` checks.
+
+        ``cell_refs`` (N-D only) gives each cell's estimate ref, an object array
+        of shape ``S`` whose entries may be ``None``; see :attr:`cell_estimates`.
+        """
         data = np.asarray(data)
         dims = tuple(dims)
         if data.ndim != len(dims) + 1:
@@ -130,6 +136,12 @@ class SigmondData:
                 {d: np.asarray(v) for d, v in (coords or {}).items() if d in dims}
             )
             new._infos = infos
+            if cell_refs is not None:
+                cell_refs = np.asarray(cell_refs, dtype=object)
+                if cell_refs.shape != infos.shape:
+                    raise ValueError(f"cell_refs must have shape {infos.shape}")
+                if any(r is not None for r in cell_refs.flat):
+                    new._cell_refs = cell_refs
         return new
 
     @classmethod
@@ -224,9 +236,47 @@ class SigmondData:
         """
         ref = self.__dict__.get("_estimate")
         if ref is None:
-            ref = samples_ref(self._as_numpy(), self._key_record(), self._sample_context())
+            cells = self._cell_refs
+            if cells is not None and all(r is not None for r in cells.flat):
+                # An array of known estimates is identified by them, without reading samples.
+                context = self._sample_context()
+                ref = derived_ref("array", list(cells.flat),
+                                  dict(dims=context["dims"], coords=context["coords"],
+                                       keys=self._key_record()))
+            else:
+                ref = samples_ref(self._as_numpy(), self._key_record(), self._sample_context())
             self.__dict__["_estimate"] = ref
         return ref
+
+    @property
+    def cell_estimates(self) -> np.ndarray:
+        """Per-cell estimate refs, an object array of shape ``S``.
+
+        A cell gathered from a record (or derived from records by a known
+        operation) keeps that ref; any other cell's ref is derived from its own
+        samples, so a cell taken out with :meth:`to_collection` has the same ref.
+        """
+        if not self._dims:
+            out = np.empty((), dtype=object)
+            out[()] = self.estimate
+            return out
+        cells = self._cell_refs
+        out = np.empty(self.shape, dtype=object)
+        for idx in np.ndindex(self.shape):
+            ref = None if cells is None else cells[idx]
+            if ref is None:
+                ref = self._cell(idx).estimate
+            out[idx] = ref
+        return out
+
+    def _cell(self, idx: tuple[int, ...]) -> SigmondData:
+        """Cell ``idx`` as a single observable sharing this buffer, with its ref."""
+        cell = _kind_cls(self.sampling_info)._from_parts(
+            self.data[idx], self._infos[idx], self.sampling_info, self.is_complex)
+        ref = None if self._cell_refs is None else self._cell_refs[idx]
+        if ref is not None:
+            cell.__dict__["_estimate"] = ref
+        return cell
 
     def _key_record(self):
         return tuple(self.keys.flat) if self._dims else self.key
@@ -490,6 +540,16 @@ class SigmondData:
         info.re_im = "re" if component == "real" else "im"
         data = self.data.real if component == "real" else self.data.imag
         out = self._new(data, info, is_complex=False)
+        if self.ndim and self._cell_refs is not None:
+            # A real array's real part is itself; a complex cell's part is derived from it.
+            refs = self._cell_refs
+            if self.is_complex:
+                refs = np.empty(self.shape, dtype=object)
+                for idx in np.ndindex(self.shape):
+                    ref = self._cell_refs[idx]
+                    refs[idx] = None if ref is None else derived_ref(
+                        "component", [ref], dict(component=component))
+            out._cell_refs = refs
         if self.ndim:
             infos = np.empty(self.shape, dtype=object)
             for idx in np.ndindex(self.shape):
@@ -736,7 +796,18 @@ class SigmondData:
         return _nd()._Editor(self)
 
     def _with_replaced_infos(self, new_infos: np.ndarray) -> SigmondData:
-        """A new N-D object sharing ``data`` but with new per-cell infos."""
+        """A new N-D object sharing ``data`` but with new per-cell infos.
+
+        A cell whose key is unchanged keeps its estimate ref; a cell with a new
+        key gets a reinterpretation ref linked to the old one.
+        """
+        refs = self._cell_refs
+        if refs is not None:
+            refs = refs.copy()
+            for idx in np.ndindex(refs.shape):
+                new_key = new_infos[idx].key
+                if refs[idx] is not None and new_key != self._infos[idx].key:
+                    refs[idx] = derived_ref("reinterpret", [refs[idx]], dict(key=new_key))
         return self._from_parts(
             self.data,
             self.observable_info,
@@ -745,6 +816,7 @@ class SigmondData:
             self._dims,
             self._coords,
             new_infos,
+            refs,
         )
 
     # ------------------------------------------------------------------
