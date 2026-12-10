@@ -31,6 +31,7 @@ from .loader import (
     is_hdf5_file,
     verify_sigmond_hdf5,
 )
+from .native import NativeKeyError, NativeObservableKey, native_key_for
 
 logger = logging.getLogger(__name__)
 
@@ -271,41 +272,20 @@ class SigmondWriter:
         return ET.tostring(root, encoding="unicode")
 
     def _generate_observable_key_xml(self, observable_info: ObservableInfo) -> str:
-        """Build the flat ``<MCObservable><Info>name index op_type re_im</Info></MCObservable>`` key."""
-        root = ET.Element("MCObservable")
-        ET.SubElement(root, "Info").text = (
-            f"{observable_info.name} {observable_info.index} "
-            f"{observable_info.op_type} {observable_info.re_im}"
-        )
-        return ET.tostring(root, encoding="unicode")
+        """The short-form native key XML Sigmond would write for ``observable_info``."""
+        return native_key_for(observable_info).to_xml()
 
     def _dataset_key_for_observable(self, observable_info: ObservableInfo, re_im: str) -> str:
         """
-        Return the HDF5-safe dataset key for one Re/Im component of an observable.
+        Return the HDF5 dataset name for one Re/Im component of an observable.
 
-        * If ``observable_info.name`` begins with ``<`` it is raw XML (e.g. a
-          ``<CorrT>`` fragment); it is wrapped as
-          ``<MCObservable>{name}<Arg>Re|Im</Arg></MCObservable>``.
-        * Otherwise the flat ``<Info>`` form is emitted.
-
-        The result is passed through ``_make_hdf5_safe_key`` so it can be used as
-        an HDF5 dataset name.
+        The name is the canonical native key (:func:`.native.native_key_for`)
+        serialized as Sigmond does: short-form XML with every ``/`` as ``|``.
+        Correlator and VEV keys are written from their parsed key, so flag
+        order and spacing are canonical; an unparsed XML name is kept verbatim.
         """
-        name = observable_info.name
-        arg_value = "Im" if re_im.lower().startswith("im") else "Re"
-
-        if isinstance(name, str) and name.startswith("<"):
-            xml_key = f"<MCObservable>{name}<Arg>{arg_value}</Arg></MCObservable>"
-        else:
-            cloned = ObservableInfo(
-                name,
-                observable_info.index,
-                observable_info.op_type,
-                re_im,
-                observable_info.ensemble_info,
-            )
-            xml_key = self._generate_observable_key_xml(cloned)
-        return self._make_hdf5_safe_key(xml_key)
+        component = "im" if re_im.lower().startswith("im") else "re"
+        return native_key_for(observable_info, component).serialize()
 
     def _make_hdf5_safe_key(self, xml_key: str) -> str:
         """
@@ -479,6 +459,9 @@ class SigmondWriter:
             if kind == "bins" and observable.num_bins != num_bins:
                 raise ValueError(f"Bins {i} has {observable.num_bins} bins; expected {num_bins}")
 
+            native = native_key_for(observable.observable_info)
+            for problem in native.sigmond_problems():
+                logger.warning(f"Item {i} ({native}): Sigmond cannot read this key: {problem}")
             observable_component_keys = self._component_keys_for_observable(
                 observable.observable_info
             )
@@ -511,6 +494,23 @@ class SigmondWriter:
     @staticmethod
     def _fidentifier_for_kind(kind: FileKind) -> str:
         return "Sigmond--SamplingsFile" if kind == "samplings" else "Sigmond--BinsFile"
+
+    @staticmethod
+    def _existing_records(values_group: h5py.Group) -> dict[str, str]:
+        """Canonical dataset name -> stored dataset name, for every native key in a group.
+
+        A record stored under another accepted spelling (a long-form key, a
+        different wrapper or flag order) still collides with the canonical key
+        the writer would use for it.
+        """
+        existing: dict[str, str] = {}
+        for stored in values_group.keys():
+            try:
+                canonical = NativeObservableKey.parse(stored).serialize()
+            except NativeKeyError:
+                canonical = stored
+            existing.setdefault(canonical, stored)
+        return existing
 
     def _validate_existing_group(self, filename: str, payload: _HDF5WritePayload) -> None:
         existing = SigmondLoader(filename=filename, group=payload.group).observables
@@ -547,11 +547,13 @@ class SigmondWriter:
                     continue
                 existing_meta = obsmeta.read(hdf5_file[payload.group])
                 values_group = hdf5_file[payload.group]["Values"]
+                existing = self._existing_records(values_group)
                 for rows in payload.dataset_rows:
                     for key, _, attrs in rows:
-                        if key not in values_group or attrs is None:
+                        if key not in existing or attrs is None:
                             continue
-                        old = existing_meta[key] if key in existing_meta else dict(values_group[key].attrs)
+                        stored = existing[key]
+                        old = existing_meta[stored] if stored in existing_meta else dict(values_group[stored].attrs)
                         if "identity_record" in attrs or "identity_record" in old:
                             from ..metadata import identity_json
 
@@ -562,10 +564,10 @@ class SigmondWriter:
                 if overwrite:
                     continue
                 for keys in payload.component_keys:
-                    collisions = keys.intersection(values_group.keys())
+                    collisions = keys.intersection(existing)
                     if collisions:
                         raise FileExistsError(
-                            f"Observable dataset {next(iter(collisions))!r} already exists. "
+                            f"Observable dataset {existing[next(iter(collisions))]!r} already exists. "
                             "Use overwrite=True to replace it."
                         )
         for payload in payloads:
@@ -592,11 +594,14 @@ class SigmondWriter:
             data_group = values_group.parent
             meta = {}
 
+        existing = self._existing_records(values_group) if group_exists else {}
         for keys, rows in zip(payload.component_keys, payload.dataset_rows, strict=True):
             if overwrite:
                 for key in keys:
-                    if key in values_group:
-                        del values_group[key]
+                    stored = existing.get(key)
+                    if stored is not None and stored in values_group:
+                        del values_group[stored]
+                        meta.pop(stored, None)
                     meta.pop(key, None)
             for key, arr, attrs in rows:
                 values_group.create_dataset(key, data=arr)

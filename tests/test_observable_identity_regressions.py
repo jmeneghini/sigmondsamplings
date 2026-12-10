@@ -11,7 +11,7 @@ remove the marker in the same change and name the test in that step's exit condi
 | rename_keeps_set_membership | step 5 (setters removed); step 1 via snapshot methods |
 | equal_metadata_estimates_both_survive | passes since step 1 |
 | ensemble_equality_and_hash_agree | passes since step 1 |
-| reim_pairing_respects_simplicity | step 2 |
+| reim_pairing_respects_simplicity | passes since step 2 |
 | matrix_export_keeps_pivot_bindings | step 3 |
 | replaced_view_does_not_alias_samples | step 5 |
 """
@@ -74,7 +74,6 @@ def test_ensemble_equality_and_hash_agree():
         assert len({small, large}) == 2
 
 
-@regression("2", "Re and Im records with the same name and index fuse across simplicity flags")
 @pytest.mark.parametrize("lazy", [False, True])
 def test_reim_pairing_respects_simplicity(tmp_path, lazy):
     path = tmp_path / "mixed_simplicity.hdf5"

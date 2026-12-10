@@ -73,6 +73,7 @@ class HDF5ObservableRecord:
     imag_name: str | None
     real_shape: tuple[int, ...] | None
     imag_shape: tuple[int, ...] | None
+    native: dict | None = None  # canonical native identity, from NativeRecord.import_native()
 
     @property
     def is_complex(self) -> bool:
@@ -88,23 +89,23 @@ class HDF5ObservableRecord:
         return int(shape[0])
 
 
-def native_record(info: ObservableInfo, components) -> dict:
-    """The native record identity an import ref hashes (before the step-2 codec).
-
-    ``components`` names the stored parts (``"re"``, ``"im"``) fused into the
-    observable.
-    """
-    return dict(name=info.name, index=info.index, op_type=info.op_type,
-                components=sorted(components))
-
-
 def record_import_ref(record: HDF5ObservableRecord, fingerprint=None) -> EstimateRef:
-    """The import ref of a lazy record, from its file's fingerprint and native key."""
+    """The import ref of a lazy record, from its file's fingerprint and native key.
+
+    Matches the eager loader's ref for the same record, so a lazy and an eager
+    read of one record compare equal.
+    """
     if fingerprint is None:
         fingerprint = artifact_fingerprint(record.file.filename)
-    components = [c for c, n in (("re", record.real_name), ("im", record.imag_name)) if n is not None]
+    native = record.native
+    if native is None:
+        from .io.native import native_key_for
+
+        components = [c for c, n in (("re", record.real_name), ("im", record.imag_name)) if n is not None]
+        identity = native_key_for(record.observable_info, "re").pair_identity
+        native = dict(native=identity.serialize(), components=sorted(components))
     group = record.file.values_group.rsplit("/Values", 1)[0]
-    return import_ref(fingerprint, group, native_record(record.observable_info, components))
+    return import_ref(fingerprint, group, native)
 
 
 def _read_from_group(group: h5py.Group, record: HDF5ObservableRecord) -> np.ndarray:

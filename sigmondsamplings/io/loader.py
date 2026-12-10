@@ -19,20 +19,32 @@ import h5py
 import numpy as np
 
 from ..bins import SigmondBins
-from ..correlators.observables import observable_info_for
 from ..ensemble_collection import MultiEnsembleCollection, SingleEnsembleCollection
 from ..identity import artifact_fingerprint, import_ref
-from ..info import EnsembleInfo, KnownEnsembles, ObservableInfo, SamplingInfo, SectorInfo, obs_kind_class
+from ..info import (
+    EnsembleInfo,
+    KnownEnsembles,
+    ObservableInfo,
+    SamplingInfo,
+)
 from ..lazy import (
     HDF5ObservableRecord,
     LazySigmondBins,
     LazySigmondSampling,
     _FileRef,
-    native_record,
     record_import_ref,
 )
 from ..sampling import SigmondSampling
 from . import obsmeta
+from .native import (
+    NativeKeyError,
+    NativeObservableKey,
+    NativeRecord,
+    NativeRow,
+    decode_metadata,
+    info_for_native,
+    pair_components,
+)
 
 logger = logging.getLogger(__name__)
 SIGMOND_QUERY_CMD = "sigmond_query"
@@ -149,6 +161,8 @@ class SigmondLoader:
         filename: str | None = None,
         group: str | None = None,
         lazy: bool = False,
+        *,
+        strict: bool = False,
     ):
         """
         Initialize the loader.
@@ -161,8 +175,13 @@ class SigmondLoader:
             lazy: If True, only read header + dataset names up front and defer reading
                   each observable's sample array until its data is first accessed.
                   Supported for HDF5 files only; fstream files raise NotImplementedError.
+            strict: If True, a record key Sigmond would reject (malformed, or a named
+                  key outside Sigmond's limits) raises before any samples are read.
+                  By default such a record loads as an opaque or named key and a
+                  key that is not an MCObsInfo key at all is skipped.
         """
         # Single source of truth for data
+        self._strict = strict
         self._filename = None
         self._group = group
         self._lazy = lazy
@@ -246,10 +265,10 @@ class SigmondLoader:
         Returns:
             SingleEnsembleCollection of loaded samplings
         """
-        ensemble_info, sampling_info, parsed = self._read_hdf5_values(filename, group)
+        ensemble_info, sampling_info, records = self._read_hdf5_values(filename, group)
         self._check_file_kind(filename, "samplings", sampling_info)
         samplings_list = self._build_samplings_list(
-            [p[0] for p in parsed], [p[1] for p in parsed], sampling_info, source=(filename, group)
+            records, ensemble_info, sampling_info, source=(filename, group)
         )
         return SingleEnsembleCollection(samplings_list)
 
@@ -260,11 +279,9 @@ class SigmondLoader:
         Returns:
             SingleEnsembleCollection of SigmondBins objects.
         """
-        ensemble_info, sampling_info, parsed = self._read_hdf5_values(filename, group)
+        ensemble_info, sampling_info, records = self._read_hdf5_values(filename, group)
         self._check_file_kind(filename, "bins", sampling_info)
-        bins_list = self._build_bins_list(
-            [p[0] for p in parsed], [p[1] for p in parsed], source=(filename, group)
-        )
+        bins_list = self._build_bins_list(records, ensemble_info, source=(filename, group))
         return SingleEnsembleCollection(bins_list)
 
     @staticmethod
@@ -284,26 +301,26 @@ class SigmondLoader:
 
     def _iter_hdf5_values(
         self, filename: str, group: str, extract
-    ) -> tuple[EnsembleInfo, SamplingInfo | None, list]:
+    ) -> tuple[EnsembleInfo, SamplingInfo | None, list[NativeRecord]]:
         """
-        Open a Sigmond HDF5 file, validate its structure, and map ``extract`` over each
-        observable dataset in the ``Values`` group.
+        Open a Sigmond HDF5 file, validate its structure, and pair its records.
 
-        ``extract(obs_info, dataset_name, values_group, fields, dsid)`` is invoked
-        once per parseable dataset and its return value collected, where ``fields``
-        is the observable's :mod:`obsmeta` row (``None`` for legacy files) and
-        ``dsid`` is the dataset's low-level ``h5py.h5d.DatasetID`` if it was
-        already opened (else ``None``). Datasets whose key cannot be parsed are
-        skipped. This is the single read/validate path shared by the eager
-        (full-array) and lazy (name+shape) loaders.
+        Every ``Values`` dataset name is decoded by the native codec
+        (:class:`~.native.NativeObservableKey`) and paired into observables by
+        :func:`~.native.pair_components`, the single pairing routine shared by
+        the eager and lazy readers and the fstream reader.
+        ``extract(dataset_name, values_group, fields, dsid)`` supplies each row's
+        payload (its samples, or just its shape), where ``fields`` is the row's
+        :mod:`obsmeta` entry (``None`` for legacy files) and ``dsid`` its
+        low-level dataset ID if it was already opened. A name that is not an
+        MCObsInfo key is skipped (raises when ``strict``).
 
         Observable annotations come from the consolidated ``ObsMeta`` table in one
         read; datasets absent from it (legacy or real Sigmond files) fall back to
-        their per-dataset HDF5 attributes. Those datasets are opened once, through
-        the low-level API, and their attributes are only read when they have any.
+        their per-dataset HDF5 attributes, read only when they have any.
 
         Returns:
-            (ensemble_info, sampling_info_or_None, [extract(...), ...])
+            (ensemble_info, sampling_info_or_None, [NativeRecord, ...])
         """
         with h5py.File(filename, "r") as f:
             if group not in f:
@@ -325,12 +342,10 @@ class SigmondLoader:
             values_group = root["Values"]
             meta = obsmeta.read(root)
 
-            results: list = []
+            rows: list[NativeRow] = []
             for dataset_name in values_group.keys():
-                try:
-                    obs_info = self._parse_observable_key(dataset_name, ensemble_info)
-                except (ValueError, NotImplementedError) as e:
-                    logger.debug(f"Skipping dataset {dataset_name}: {e}")
+                native = self._decode_key(dataset_name, f"{filename}:{group}/Values")
+                if native is None:
                     continue
                 fields = meta.get(dataset_name)
                 dsid = None
@@ -338,64 +353,49 @@ class SigmondLoader:
                     attrs = fields
                 else:
                     dsid = h5py.h5d.open(values_group.id, dataset_name.encode())
-                    attrs = h5py.Dataset(dsid).attrs if h5py.h5o.get_info(dsid).num_attrs else {}
-                obs_info = self._apply_obs_attrs(obs_info, attrs)
-                results.append(extract(obs_info, dataset_name, values_group, fields, dsid))
+                    attrs = (dict(h5py.Dataset(dsid).attrs)
+                             if h5py.h5o.get_info(dsid).num_attrs else None)
+                payload = extract(dataset_name, values_group, fields, dsid)
+                rows.append(NativeRow(native, dataset_name, attrs, payload,
+                                      obsmeta.shape_of(fields)))
 
-            if not results:
+            if not rows:
                 raise ValueError("No valid observable data found in file")
 
-        return ensemble_info, sampling_info, results
+        return ensemble_info, sampling_info, pair_components(rows, where=f"{filename}:{group}")
+
+    def _decode_key(self, key: str, where: str) -> NativeObservableKey | None:
+        """The native key of one record, ``None`` to skip it (raises when strict)."""
+        try:
+            return NativeObservableKey.parse(key, strict=self._strict)
+        except NativeKeyError as e:
+            if self._strict:
+                raise ValueError(f"{where}: {e}") from None
+            logger.debug(f"Skipping record {key!r} in {where}: {e}")
+            return None
 
     @staticmethod
     def _apply_obs_attrs(obs_info: ObservableInfo, attrs) -> ObservableInfo:
-        """
-        Upgrade a name-parsed ObservableInfo using its dataset attrs, if present.
-
-        Datasets the writer tagged with an ``obs_kind`` are rebuilt as the concrete
-        registered type (including non-interacting pairs) so reads are deterministic
-        rather than relying on name heuristics. Untagged datasets (old files, real
-        Sigmond files, fstream) retain their native-key classification; legacy
-        flat sector attrs and explicit ``latex_str`` annotations are also read.
-        """
-        if "metadata_version" in attrs:
-            from ..metadata import _version
-
-            _version(attrs)
-        cls = obs_kind_class(attrs.get("obs_kind"))
-        if cls is not None:
-            result = cls.from_attrs(obs_info, attrs)
-            if attrs.get("latex_str") is not None:
-                result.latex_str = attrs["latex_str"]
-            return result
-        if "metadata_version" in attrs:
-            raise ValueError(f"Unsupported observable metadata kind: {attrs.get('obs_kind')!r}")
-        if any(name in attrs for name in ("sector_info", "strangeness", "isospin", *SectorInfo.__dataclass_fields__)):
-            return type(obs_info).from_attrs(obs_info, attrs)
-        latex_str = attrs.get("latex_str")
-        if latex_str is not None:
-            obs_info = obs_info.copy()
-            obs_info.latex_str = latex_str
-        return obs_info
+        """Upgrade a key-decoded info with its metadata; see :func:`.native.decode_metadata`."""
+        return decode_metadata(obs_info, attrs)
 
     def _read_hdf5_values(
         self, filename: str, group: str
-    ) -> tuple[EnsembleInfo, SamplingInfo | None, list[tuple[ObservableInfo, np.ndarray]]]:
+    ) -> tuple[EnsembleInfo, SamplingInfo | None, list[NativeRecord]]:
         """
         Eager read of a Sigmond HDF5 file (samplings or bins): full sample arrays.
 
         Returns:
-            (ensemble_info, sampling_info_or_None, [(obs_info, data), ...])
+            (ensemble_info, sampling_info_or_None, [NativeRecord, ...]) whose row
+            payloads are the component arrays.
         """
         return self._iter_hdf5_values(
-            filename, group, lambda obs_info, name, vg, fields, dsid: (obs_info, vg[name][:])
+            filename, group, lambda name, vg, fields, dsid: vg[name][:]
         )
 
     def _read_hdf5_index(
         self, filename: str, group: str
-    ) -> tuple[
-        EnsembleInfo, SamplingInfo | None, list[tuple[ObservableInfo, str, tuple[int, ...]]]
-    ]:
+    ) -> tuple[EnsembleInfo, SamplingInfo | None, list[NativeRecord]]:
         """
         Index phase for lazy loading: read header + ``Values`` dataset names and shapes only.
 
@@ -405,59 +405,44 @@ class SigmondLoader:
         materializing.
 
         Returns:
-            (ensemble_info, sampling_info_or_None, [(obs_info, dataset_name, shape), ...])
+            (ensemble_info, sampling_info_or_None, [NativeRecord, ...]) whose row
+            payloads are the component shapes.
         """
         return self._iter_hdf5_values(
             filename,
             group,
-            lambda obs_info, name, vg, fields, dsid: (
-                obs_info,
-                name,
+            lambda name, vg, fields, dsid: (
                 obsmeta.shape_of(fields)
-                or tuple((dsid or h5py.h5d.open(vg.id, name.encode())).shape),
+                or tuple((dsid or h5py.h5d.open(vg.id, name.encode())).shape)
             ),
         )
 
     def _group_records(
         self,
         file_ref: _FileRef,
-        named_infos: list[tuple[ObservableInfo, str, tuple[int, ...]]],
+        records: list[NativeRecord],
+        ensemble_info: EnsembleInfo,
         sampling_info: SamplingInfo | None,
         file_kind: str,
     ) -> list[HDF5ObservableRecord]:
-        """
-        Group indexed datasets by (name, index), fusing Re/Im parts into one record.
-
-        Mirrors :meth:`_fuse_re_im`'s grouping but operates purely on dataset names
-        and shapes (no array reads). A group with both a Re and an Im part becomes a
-        single complex record; a lone part stays real.
-        """
-        grouped: dict[tuple, dict[str, tuple[ObservableInfo, str, tuple[int, ...]]]] = {}
-        for obs_info, dataset_name, shape in named_infos:
-            grouped.setdefault((obs_info.name, obs_info.index), {})[obs_info.re_im] = (
-                obs_info,
-                dataset_name,
-                shape,
-            )
-
-        records: list[HDF5ObservableRecord] = []
-        for parts in grouped.values():
-            re_info, re_name, re_shape = parts.get("re", (None, None, None))
-            im_info, im_name, im_shape = parts.get("im", (None, None, None))
-            obs_info = re_info or im_info
-            records.append(
+        """Lazy records for paired native records (names and shapes only, no array reads)."""
+        out: list[HDF5ObservableRecord] = []
+        for record in records:
+            re, im = record.parts.get("re"), record.parts.get("im")
+            out.append(
                 HDF5ObservableRecord(
                     file=file_ref,
-                    observable_info=obs_info,
+                    observable_info=record.info(ensemble_info),
                     sampling_info=sampling_info,
                     file_kind=file_kind,
-                    real_name=re_name,
-                    imag_name=im_name,
-                    real_shape=re_shape,
-                    imag_shape=im_shape,
+                    real_name=None if re is None else re.locator,
+                    imag_name=None if im is None else im.locator,
+                    real_shape=None if re is None else re.payload,
+                    imag_shape=None if im is None else im.payload,
+                    native=record.import_native(),
                 )
             )
-        return records
+        return out
 
     def _load_lazy_from_hdf5(
         self, filename: str, group: str, file_kind: str
@@ -469,11 +454,13 @@ class SigmondLoader:
         cross-checked against the header so a mismatched file is rejected up front,
         mirroring the eager loaders.
         """
-        ensemble_info, sampling_info, named_infos = self._read_hdf5_index(filename, group)
+        ensemble_info, sampling_info, native_records = self._read_hdf5_index(filename, group)
         self._check_file_kind(filename, file_kind, sampling_info)
 
         file_ref = _FileRef(os.path.abspath(filename), f"{group}/Values")
-        records = self._group_records(file_ref, named_infos, sampling_info, file_kind)
+        records = self._group_records(
+            file_ref, native_records, ensemble_info, sampling_info, file_kind
+        )
 
         factory = LazySigmondBins if file_kind == "bins" else LazySigmondSampling
         fingerprint = artifact_fingerprint(filename)
@@ -652,23 +639,33 @@ class SigmondLoader:
         # Record file kind based on the parsed header
         self._file_kind = "samplings" if sampling_info is not None else "bins"
 
-        # Get and parse keys
+        # Get the record keys and values; records align by position.
         keys_output = self._run_sigmond_query(filename, "-k")
-        observable_infos = self._parse_keys_from_output(keys_output, ensemble_info)
-        if not observable_infos:
+        key_xmls = self._split_key_records(keys_output)
+        if not key_xmls:
             raise ValueError("No observable keys found in the file")
-
-        # Get all values
         values_output = self._run_sigmond_query(filename, "-v")
         all_data = self._parse_all_values(values_output)
+        if len(all_data) != len(key_xmls):
+            raise ValueError("Mismatch between number of observables in header and data records.")
+
+        rows = []
+        for k, (key_xml, data) in enumerate(zip(key_xmls, all_data)):
+            native = self._decode_key(key_xml, f"{filename} record {k}")
+            if native is not None:
+                rows.append(NativeRow(native, f"record {k}", None, np.asarray(data),
+                                      np.asarray(data).shape))
+        if not rows:
+            raise ValueError("No observable keys found in the file")
+        records = pair_components(rows, where=filename)
 
         if sampling_info is None:
             # Bins file: no resampling metadata, raw bins per record
-            bins_list = self._build_bins_list(observable_infos, all_data, source=(filename, None))
+            bins_list = self._build_bins_list(records, ensemble_info, source=(filename, None))
             return SingleEnsembleCollection(bins_list)
 
         samplings_list = self._build_samplings_list(
-            observable_infos, all_data, sampling_info, source=(filename, None)
+            records, ensemble_info, sampling_info, source=(filename, None)
         )
         return SingleEnsembleCollection(samplings_list)
 
@@ -793,102 +790,43 @@ class SigmondLoader:
 
     def _parse_observable_key(self, key_xml: str, ensemble_info: EnsembleInfo) -> ObservableInfo:
         """
-        Parse an observable key from XML.
+        Decode one record key into an ObservableInfo (no SS metadata).
 
-        Supports two forms of ``<MCObservable>``:
-
-        1. ``<MCObservable><Info>name index op_type re_im</Info></MCObservable>`` —
-           the simple form produced by the sampling/bin writer for scalar observables.
-        2. ``<MCObservable><CorrT>...</CorrT><Arg>Re|Im</Arg></MCObservable>`` (or any
-           other non-Info child) — typical of correlator-matrix observables in bins files.
-           In this case the inner XML (with the ``<Arg>`` element removed) is stored
-           verbatim as the ``ObservableInfo.name`` so the observable can be round-tripped
-           without collapsing the CorrT metadata into a flat form. On export the
-           writer regenerates the dataset key from this name.
+        Accepts every spelling Sigmond's ``MCObsInfo`` reads, HDF5-escaped or not;
+        see :class:`~.native.NativeObservableKey`. Raises ``ValueError`` for text
+        that is not an MCObsInfo key.
         """
-        # Reverse the HDF5-safe encoding applied by the writer's _make_hdf5_safe_key:
-        #   "</" -> "<|"  (closing tags)   and   "/" -> "|"  (slashes in names)
-        # First restore closing tags, then any remaining "|" are escaped slashes.
-        # fstream keys are never escaped, so these replacements are no-ops there.
-        try:
-            standard_xml = key_xml.replace("<|", "</").replace("|", "/")
-            root = ET.fromstring(standard_xml.strip())
-        except ET.ParseError as e:
-            raise ValueError(f"Could not parse key XML: {e}")
+        return info_for_native(NativeObservableKey.parse(key_xml), ensemble_info)
 
-        # Case 1: simple <Info>name index op_type re_im</Info>
-        info_element = root.find(".//Info")
-        if info_element is not None and info_element.text is not None:
-            info_text = info_element.text.strip()
-            try:
-                return ObservableInfo.from_string(info_text, ensemble_info)
-            except ValueError:
-                pass  # fall through to generic parsing
-
-        # Case 2: generic MCObservable (e.g. CorrT/Arg). Extract Re/Im from <Arg>,
-        # strip it from the root, and use the remaining inner XML as the observable name.
-        re_im = "re"
-        arg_element = root.find("./Arg")
-        if arg_element is not None and arg_element.text is not None:
-            arg_text = arg_element.text.strip().lower()
-            if arg_text.startswith("im"):
-                re_im = "im"
-            root.remove(arg_element)
-
-        # Serialize remaining children as the observable's identifying name.
-        child_xml_parts = [ET.tostring(child, encoding="unicode").strip() for child in list(root)]
-        if not child_xml_parts:
-            raise ValueError(f"Empty MCObservable element in key: {key_xml!r}")
-        name = "".join(child_xml_parts)
-
-        # <CorrT> and <VEV> keys become correlator/VEV infos (their typed key is
-        # parsed on first use); anything else stays a plain ObservableInfo.
-        return observable_info_for(name, re_im, ensemble_info)
+    @staticmethod
+    def _split_key_records(keys_output: str) -> list[str]:
+        """The key XML of each ``Record k:`` block of ``sigmond_query -k`` output, in order."""
+        keys: list[str] = []
+        current: list[str] | None = None
+        for line in keys_output.split("\n"):
+            if line.startswith("Record ") and ":" in line:
+                if current:
+                    keys.append("\n".join(current))
+                current = []
+            elif current is not None and line.strip():
+                current.append(line)
+            elif current:
+                keys.append("\n".join(current))
+                current = None
+        if current:
+            keys.append("\n".join(current))
+        return keys
 
     def _parse_keys_from_output(
         self, keys_output: str, ensemble_info: EnsembleInfo
     ) -> list[ObservableInfo]:
-        """Parse observable keys from sigmond_query output."""
-        observable_infos = []
-        lines = keys_output.split("\n")
-        current_key_lines = []
-        in_key = False
-
-        for line in lines:
-            if line.startswith("Record ") and ":" in line:
-                if current_key_lines:
-                    # Process previous key
-                    key_xml = "\n".join(current_key_lines)
-                    try:
-                        obs_info = self._parse_observable_key(key_xml, ensemble_info)
-                        observable_infos.append(obs_info)
-                    except (ValueError, NotImplementedError):
-                        pass  # Skip problematic keys
-                current_key_lines = []
-                in_key = True
-            elif in_key and line.strip():
-                current_key_lines.append(line)
-            elif in_key and not line.strip() and current_key_lines:
-                # Process current key when we hit empty line
-                key_xml = "\n".join(current_key_lines)
-                try:
-                    obs_info = self._parse_observable_key(key_xml, ensemble_info)
-                    observable_infos.append(obs_info)
-                except (ValueError, NotImplementedError):
-                    pass  # Skip problematic keys
-                current_key_lines = []
-                in_key = False
-
-        # Process last key
-        if current_key_lines:
-            key_xml = "\n".join(current_key_lines)
-            try:
-                obs_info = self._parse_observable_key(key_xml, ensemble_info)
-                observable_infos.append(obs_info)
-            except (ValueError, NotImplementedError):
-                pass
-
-        return observable_infos
+        """Decode the record keys of ``sigmond_query -k`` output, skipping non-keys."""
+        infos = []
+        for key_xml in self._split_key_records(keys_output):
+            native = self._decode_key(key_xml, "sigmond_query output")
+            if native is not None:
+                infos.append(info_for_native(native, ensemble_info))
+        return infos
 
     def _parse_all_values(self, values_output: str) -> list[np.ndarray]:
         """Parse the output of 'sigmond_query -v' into a list of numpy arrays."""
@@ -920,77 +858,64 @@ class SigmondLoader:
 
         return all_records_values
 
-    def _fuse_re_im(
+    def _build_observables(
         self,
-        observable_infos: list[ObservableInfo],
-        all_data: list[np.ndarray],
+        records: list[NativeRecord],
+        ensemble_info: EnsembleInfo,
         factory,
         source: tuple[str, str | None] | None = None,
     ) -> list:
         """
-        Group parsed records by (name, index) and build one observable per group.
+        Build one observable per paired native record.
 
-        Records split into separate Re/Im parts are fused into a single complex
-        observable; a lone part stays as-is. ``factory(data, obs_info, is_complex)``
-        constructs the concrete object (SigmondSampling or SigmondBins).
-
-        ``source`` is the ``(filename, group)`` read; each observable then carries
-        an import estimate ref from the file's fingerprint and its native record.
+        A record with both a Re and an Im row becomes a complex observable; a lone
+        row stays real and keeps its component. ``factory(data, obs_info,
+        is_complex)`` constructs the concrete object (SigmondSampling or
+        SigmondBins). ``source`` is the ``(filename, group)`` read; each
+        observable then carries an import estimate ref from the file's
+        fingerprint and its canonical native record.
         """
-        if len(all_data) != len(observable_infos):
-            raise ValueError("Mismatch between number of observables in header and data records.")
-
-        grouped: dict[tuple, dict[str, tuple[ObservableInfo, int]]] = {}
-        for i, obs_info in enumerate(observable_infos):
-            grouped.setdefault((obs_info.name, obs_info.index), {})[obs_info.re_im] = (obs_info, i)
-
         fingerprint = None if source is None else artifact_fingerprint(source[0])
         result = []
-        for parts in grouped.values():
-            if "re" in parts and "im" in parts:
-                obs_info, re_idx = parts["re"]
-                _, im_idx = parts["im"]
-                data = np.asarray(all_data[re_idx]) + 1j * np.asarray(all_data[im_idx])
+        for record in records:
+            re, im = record.parts.get("re"), record.parts.get("im")
+            if re is not None and im is not None:
+                data = np.asarray(re.payload) + 1j * np.asarray(im.payload)
                 is_complex = True
             else:
-                obs_info, idx = parts.get("re") or parts["im"]
-                data = np.asarray(all_data[idx])
+                data = np.asarray((re or im).payload)
                 is_complex = np.iscomplexobj(data)
-
-            obs = factory(data, obs_info, is_complex)
+            obs = factory(data, record.info(ensemble_info), is_complex)
             if fingerprint is not None:
-                obs.__dict__["_estimate"] = import_ref(
-                    fingerprint, source[1], native_record(obs_info, parts)
-                )
+                obs.__dict__["_estimate"] = import_ref(fingerprint, source[1], record.import_native())
             result.append(obs)
-
         return result
 
     def _build_bins_list(
         self,
-        observable_infos: list[ObservableInfo],
-        all_data: list[np.ndarray],
+        records: list[NativeRecord],
+        ensemble_info: EnsembleInfo,
         source: tuple[str, str | None] | None = None,
     ) -> list[SigmondBins]:
-        """Build ``SigmondBins`` from parsed records, fusing Re/Im pairs into complex bins."""
-        return self._fuse_re_im(
-            observable_infos,
-            all_data,
+        """Build ``SigmondBins`` from paired records, fusing Re/Im pairs into complex bins."""
+        return self._build_observables(
+            records,
+            ensemble_info,
             lambda data, info, is_complex: SigmondBins(data, info, is_complex=is_complex),
             source,
         )
 
     def _build_samplings_list(
         self,
-        observable_infos: list[ObservableInfo],
-        all_data: list[np.ndarray],
+        records: list[NativeRecord],
+        ensemble_info: EnsembleInfo,
         sampling_info: SamplingInfo,
         source: tuple[str, str | None] | None = None,
     ) -> list[SigmondSampling]:
-        """Build ``SigmondSampling`` from parsed records, fusing Re/Im pairs into complex samplings."""
-        return self._fuse_re_im(
-            observable_infos,
-            all_data,
+        """Build ``SigmondSampling`` from paired records, fusing Re/Im pairs into complex samplings."""
+        return self._build_observables(
+            records,
+            ensemble_info,
             lambda data, info, is_complex: SigmondSampling(
                 data, info, sampling_info, is_complex=is_complex
             ),

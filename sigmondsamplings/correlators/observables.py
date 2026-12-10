@@ -72,6 +72,23 @@ class _KeyedObsInfo(ObservableInfo):
         del self._sector_info
 
     @property
+    def op_type(self) -> str:
+        """Sigmond's ``s``/``n`` estimation contract, derived from the native key.
+
+        A VEV or an unsubtracted correlator is simple (``s``); a VEV-subtracted
+        (connected) correlator is nonsimple (``n``). An unparsed name keeps the
+        stored letter.
+        """
+        key = self.native_key
+        if key is None:
+            return self.__dict__.get("_op_type", self.__dict__.get("op_type", "n"))
+        return "n" if getattr(key, "subtract_vev", False) else "s"
+
+    @op_type.setter
+    def op_type(self, value: str) -> None:
+        self._op_type = value
+
+    @property
     def sector_info(self) -> SectorInfo:
         channel = self.channel
         return channel.to_sector() if channel is not None else SectorInfo()
