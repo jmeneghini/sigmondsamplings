@@ -35,8 +35,9 @@ keeps the nonlinear full-sample estimator and the correlations between cells.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 import xarray as xr
@@ -49,6 +50,9 @@ from ..sampling_array import ArrayObsInfo
 from .keys import CorrelatorAtTimeInfo, CorrelatorInfo, CorrelatorMatrixInfo, KeyForm, VEVInfo
 from .observables import CorrelatorObsInfo, VEVObsInfo
 from .operators import GenIrrepOperator, Operator, _int
+
+if TYPE_CHECKING:
+    from ..metadata import RotationBinding
 
 __all__ = [
     "CorrelatorMatrix",
@@ -114,13 +118,24 @@ def _cell_infos(
     hermitian: bool,
     subtract_vev: bool,
     ensemble_info: EnsembleInfo,
+    bindings: Mapping[str, RotationBinding | None] | None = None,
 ) -> np.ndarray:
-    """``(T, len(correlators))`` correlator infos; their names are generated only when needed."""
+    """``(T, len(correlators))`` correlator infos; their names are generated only when needed.
+
+    This is the one cell metadata path of the correlator code: every assembled,
+    transformed, rotated or exported correlator cell is built here. ``bindings``
+    maps an operator coordinate to its qualification (the pivot ref and mode of
+    a rotated operator), applied to each endpoint independently.
+    """
+    bindings = bindings or {}
     infos = np.empty((len(times), len(correlators)), dtype=object)
-    for t, time in enumerate(times):
-        for c, corr in enumerate(correlators):
+    for c, corr in enumerate(correlators):
+        sink, source = bindings.get(corr.sink.coordinate), bindings.get(corr.source.coordinate)
+        for t, time in enumerate(times):
             key = CorrelatorAtTimeInfo._unchecked(corr, time, hermitian, subtract_vev)
-            infos[t, c] = CorrelatorObsInfo(key=key, ensemble_info=ensemble_info)
+            info = CorrelatorObsInfo(key=key, ensemble_info=ensemble_info)
+            info._sink_rotation, info._source_rotation = sink, source
+            infos[t, c] = info
     return infos
 
 
@@ -128,17 +143,54 @@ def _matrix_correlators(ops: Sequence[Operator]) -> list[CorrelatorInfo]:
     return [CorrelatorInfo(a, b) for a in ops for b in ops]
 
 
-def _matrix_infos(ops, times, hermitian, subtract_vev, ens) -> np.ndarray:
+def _matrix_infos(ops, times, hermitian, subtract_vev, ens, bindings=None) -> np.ndarray:
     n = len(ops)
-    infos = _cell_infos(_matrix_correlators(ops), times, hermitian, subtract_vev, ens)
+    infos = _cell_infos(_matrix_correlators(ops), times, hermitian, subtract_vev, ens, bindings)
     return infos.reshape(len(times), n, n)
 
 
-def _vev_infos(operators: Sequence[Operator], ensemble_info: EnsembleInfo) -> np.ndarray:
+def _vev_infos(operators: Sequence[Operator], ensemble_info: EnsembleInfo,
+               bindings: Mapping[str, RotationBinding | None] | None = None) -> np.ndarray:
+    bindings = bindings or {}
     infos = np.empty(len(operators), dtype=object)
     for i, op in enumerate(operators):
-        infos[i] = VEVObsInfo(key=VEVInfo(op), ensemble_info=ensemble_info)
+        infos[i] = VEVObsInfo(key=VEVInfo(op), ensemble_info=ensemble_info,
+                              rotation=bindings.get(op.coordinate))
     return infos
+
+
+def _qualifications(entries, where: str) -> dict[str, RotationBinding | None]:
+    """Operator coordinate -> qualification, from ``(coordinate, binding)`` observations.
+
+    Raises if one operator is seen with two qualifications: the cells then mix
+    operators of different pivots under one native label.
+    """
+    seen: dict[str, set] = {}
+    for coordinate, binding in entries:
+        seen.setdefault(coordinate, set()).add(binding)
+    conflicts = {c: b for c, b in seen.items() if len(b) > 1}
+    if conflicts:
+        coordinate, found = sorted(conflicts.items())[0]
+        detail = sorted("unqualified" if b is None else f"pivot {b.pivot_id} mode {b.index}"
+                        for b in found)
+        raise ValueError(
+            f"{where}: operator {coordinate} carries {len(found)} qualifications ({', '.join(detail)}); "
+            "cells of different pivots cannot share one native basis label"
+        )
+    return {c: next(iter(b)) for c, b in seen.items()}
+
+
+def _cell_qualifications(infos, sink_coords, source_coords, vevs=None, vev_coords=()):
+    """Qualifications observed on ``(time, sink, source)`` cell infos and VEV infos."""
+    entries = []
+    for (_, i, j), info in np.ndenumerate(infos) if infos is not None else ():
+        if isinstance(info, CorrelatorObsInfo) and info.native_key is not None:
+            entries.append((sink_coords[i], info.sink_rotation))
+            entries.append((source_coords[j], info.source_rotation))
+    for k, info in enumerate(vevs if vevs is not None else ()):
+        if isinstance(info, VEVObsInfo) and info.native_key is not None:
+            entries.append((vev_coords[k], info.rotation))
+    return entries
 
 
 # ---------------------------------------------------------------------------
@@ -581,6 +633,7 @@ def assemble(
     else:
         buf = a.buf.reshape(n_t, n, n, a.buf.shape[-1])
         stored_mask = a.stored.reshape(n_t, n, n)
+    bindings = _index_qualifications(index, ops, cells, a.form, include_vevs and a.vevs is not None)
     values = _kind_cls(a.sampling_info)._from_parts(
         buf,
         ArrayObsInfo("correlator_matrix", ensemble_info=ens),
@@ -588,9 +641,9 @@ def assemble(
         bool(np.iscomplexobj(a.buf)),
         (TIME, SINK, SOURCE),
         {TIME: a.times, SINK: coords, SOURCE: coords},
-        _matrix_infos(ops, a.times, info.hermitian, info.subtract_vev, ens),
+        _matrix_infos(ops, a.times, info.hermitian, info.subtract_vev, ens, bindings),
     )
-    vevs = None if a.vevs is None else _vev_array(ops, a.vevs, a.sampling_info, ens)
+    vevs = None if a.vevs is None else _vev_array(ops, a.vevs, a.sampling_info, ens, bindings)
     stored = xr.DataArray(
         stored_mask,
         dims=(TIME, SINK, SOURCE),
@@ -603,10 +656,27 @@ def assemble(
         stored=stored,
         key_form=_form_name(a.form),
         omitted_times=tuple(a.omitted),
+        bindings=bindings,
     )
 
 
-def _vev_array(ops, buf, sampling_info, ens) -> SigmondData:
+def _index_qualifications(index, ops, cells, form, vevs: bool) -> dict:
+    """The qualifications of ``ops`` carried by the indexed cells a matrix reads."""
+    entries = []
+    for i, j in cells:
+        for obs in index._lookup(ops[i], ops[j], *form).values():
+            info = obs.observable_info
+            entries.append((ops[i].coordinate, getattr(info, "sink_rotation", None)))
+            entries.append((ops[j].coordinate, getattr(info, "source_rotation", None)))
+    if vevs:
+        for op in ops:
+            obs = index._vev(op)
+            if obs is not None:
+                entries.append((op.coordinate, getattr(obs.observable_info, "rotation", None)))
+    return _qualifications(entries, "matrix assembly")
+
+
+def _vev_array(ops, buf, sampling_info, ens, bindings=None) -> SigmondData:
     return _kind_cls(sampling_info)._from_parts(
         buf,
         ArrayObsInfo("vevs", ensemble_info=ens),
@@ -614,7 +684,7 @@ def _vev_array(ops, buf, sampling_info, ens) -> SigmondData:
         bool(np.iscomplexobj(buf)),
         (OPERATOR,),
         {OPERATOR: [op.coordinate for op in ops]},
-        _vev_infos(ops, ens),
+        _vev_infos(ops, ens, bindings),
     )
 
 
@@ -635,6 +705,7 @@ def assemble_correlator(
         index, ops, [cell], hermitian, subtract_vev, times, key_form, sampling_info, False
     )
     ens = index.ensemble_info
+    bindings = _index_qualifications(index, ops, [cell], a.form, False)
     return _kind_cls(a.sampling_info)._from_parts(
         a.buf[:, 0],
         ArrayObsInfo("correlator", ensemble_info=ens),
@@ -642,7 +713,7 @@ def assemble_correlator(
         bool(np.iscomplexobj(a.buf)),
         (TIME,),
         {TIME: a.times},
-        _cell_infos([corr], a.times, hermitian, subtract_vev, ens)[:, 0],
+        _cell_infos([corr], a.times, hermitian, subtract_vev, ens, bindings)[:, 0],
     )
 
 
@@ -709,9 +780,13 @@ class CorrelatorMatrix:
     explicit zero Im datasets when writing real buffers, so CN Sigmond can
     consume them. Generic basis changes clear this pivot convention.
 
-    Identity lives in the coords: arithmetic on ``values`` may replace its cell
-    infos with placeholders, and :meth:`to_collection` rebuilds every primary
-    key from the coords and :attr:`info` instead of trusting them.
+    Identity lives in the coords and :attr:`bindings`: arithmetic on
+    ``values`` may replace its cell infos with placeholders, and
+    :meth:`to_collection` rebuilds every primary key from the coords,
+    :attr:`info` and the operator qualifications instead of trusting them.
+    ``bindings`` maps each basis coordinate to its qualification (the pivot ref
+    and mode of a rotated operator, ``None`` for a native one). It is read
+    from the cells when not given, and cells that contradict it are rejected.
     """
 
     def __init__(
@@ -725,6 +800,7 @@ class CorrelatorMatrix:
         omitted_times: tuple[int, ...] = (),
         transformation: Transformation | None = None,
         numeric_type: str | None = None,
+        bindings: Mapping[str, RotationBinding | None] | None = None,
     ):
         coords = list(info.coordinates)
         if values.dims != (TIME, SINK, SOURCE):
@@ -761,6 +837,16 @@ class CorrelatorMatrix:
         self.transformation = transformation
         self.numeric_type = numeric_type
         self._by_coordinate = {op.coordinate: op for op in info.operators}
+        observed = _cell_qualifications(
+            values.infos, coords, coords, None if vevs is None else vevs.infos,
+            coords if vevs is not None else ())
+        if bindings is not None:
+            unknown = set(bindings) - set(coords)
+            if unknown:
+                raise ValueError(f"bindings name operators outside the basis: {sorted(unknown)}")
+            observed = [(c, bindings.get(c)) for c in coords] + observed
+        found = _qualifications(observed, "correlator matrix")
+        self.bindings = {c: found.get(c) for c in coords}
 
     # -- metadata -------------------------------------------------------------
 
@@ -810,6 +896,8 @@ class CorrelatorMatrix:
             transformation=self.transformation,
             numeric_type=self.numeric_type,
         )
+        if "values" not in changes and "info" not in changes:
+            fields["bindings"] = self.bindings
         fields.update(changes)
         info, values, vevs = fields.pop("info"), fields.pop("values"), fields.pop("vevs")
         return CorrelatorMatrix(info, values, vevs, **fields)
@@ -905,8 +993,13 @@ class CorrelatorMatrix:
         """
         return self._transform(coefficients, operators, name=name)
 
-    def _transform(self, coefficients, operators=None, *, name="ROT", canonical_hermitian=False):
-        """Shared basis/metadata transformation, with private pivot canonicalization."""
+    def _transform(self, coefficients, operators=None, *, name="ROT", canonical_hermitian=False,
+                   bindings=None):
+        """Shared basis/metadata transformation, with private pivot canonicalization.
+
+        An exact unit selection keeps an operator's qualification; any other
+        column takes ``bindings[coordinate]`` (a pivot's rotated modes), else none.
+        """
         from .operators import parse_operator
 
         T = np.asarray(coefficients)
@@ -958,23 +1051,22 @@ class CorrelatorMatrix:
         from ._kernels import rotate_matrix
 
         data = rotate_matrix(self.values.data, T, canonical_hermitian=canonical_hermitian)
+        # Exact unit selections preserve existing qualifications; mixtures establish none.
+        given = dict(bindings or {})
+        new_bindings = {}
+        for k, column in enumerate(T.T):
+            positions = np.flatnonzero(column)
+            if len(positions) == 1 and column[positions[0]] == 1:
+                new_bindings[coords[k]] = self.bindings.get(self.operators[positions[0]].coordinate)
+            else:
+                new_bindings[coords[k]] = given.get(coords[k])
         c = wrap(
             data,
             self.values,
             (TIME, SINK, SOURCE),
             {TIME: list(self.times), SINK: coords, SOURCE: coords},
-            _matrix_infos(ops, self.times, new_info.hermitian, new_info.subtract_vev, ens),
+            _matrix_infos(ops, self.times, new_info.hermitian, new_info.subtract_vev, ens, new_bindings),
         )
-        # Exact unit selections preserve existing bindings; mixtures establish none.
-        selected = []
-        for column in T.T:
-            positions = np.flatnonzero(column)
-            selected.append(int(positions[0]) if len(positions) == 1 and column[positions[0]] == 1 else None)
-        for t, i, j in np.ndindex(c.infos.shape):
-            a, b = selected[i], selected[j]
-            sink = None if a is None else getattr(self.values.infos[t, a, a], "sink_rotation", None)
-            source = None if b is None else getattr(self.values.infos[t, b, b], "source_rotation", None)
-            c.infos[t, i, j] = c.infos[t, i, j].with_rotation(sink, source)
         vevs = None
         if self.vevs is not None:
             vevs = wrap(
@@ -982,7 +1074,7 @@ class CorrelatorMatrix:
                 self.vevs,
                 (OPERATOR,),
                 {OPERATOR: coords},
-                _vev_infos(ops, ens),
+                _vev_infos(ops, ens, new_bindings),
             )
 
         if self.transformation is None:
@@ -996,6 +1088,7 @@ class CorrelatorMatrix:
             vevs,
             omitted_times=self.omitted_times,
             transformation=transformation,
+            bindings=new_bindings,
         )
 
     def improve(self, basis: Sequence[Operator | str], definitions) -> CorrelatorMatrix:
@@ -1159,7 +1252,8 @@ class CorrelatorMatrix:
 
         ens = self.values.ensemble_info
         ops = [self._by_coordinate[c] for c in self.values.coords[SINK]]
-        infos = _matrix_infos(ops, self.times, self.info.hermitian, self.info.subtract_vev, ens)
+        infos = _matrix_infos(ops, self.times, self.info.hermitian, self.info.subtract_vev, ens,
+                              self.bindings)
         values = self.values._with_replaced_infos(infos)
         entries = values.to_collection()
         keep = np.ones(self.values.shape, dtype=bool)
@@ -1173,7 +1267,8 @@ class CorrelatorMatrix:
         items = [value for value, selected in zip(entries, keep.ravel()) if selected]
         if include_vevs and self.vevs is not None:
             vev_ops = [self._by_coordinate[c] for c in self.vevs.coords[OPERATOR]]
-            items += list(self.vevs._with_replaced_infos(_vev_infos(vev_ops, ens)).to_collection())
+            items += list(self.vevs._with_replaced_infos(
+                _vev_infos(vev_ops, ens, self.bindings)).to_collection())
         return SingleEnsembleCollection(items)
 
     def write(self, filename, group: str = "samplings", **kwargs):

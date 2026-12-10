@@ -223,6 +223,19 @@ class CorrelatorObsInfo(_KeyedObsInfo):
         return super()._key_fields() + (self.sink_rotation, self.source_rotation)
 
     @property
+    def key(self):
+        """The :class:`~sigmondsamplings.keys.CorrelatorKey`: qualified endpoints, flags,
+        component and source time. An unparsed name keeps the generic adapter."""
+        native = self.native_key
+        if native is None:
+            return super().key
+        from ..keys import correlator_series_key
+
+        return correlator_series_key(
+            self.ensemble_info, native.sink, native.source, native.hermitian, native.subtract_vev,
+            self.re_im, self.sink_rotation, self.source_rotation).at(native.time)
+
+    @property
     def sink(self) -> Operator | None:
         return self._get(lambda k: k.sink)
 
@@ -290,6 +303,59 @@ class VEVObsInfo(_KeyedObsInfo):
     """A ``<VEV>`` observable: the vacuum expectation value of ``operator``."""
 
     _key_type = VEVInfo
+
+    def __init__(self, *args, rotation=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if rotation is not None and not isinstance(rotation, RotationBinding):
+            raise TypeError("rotation bindings must be RotationBinding records")
+        self._rotation = rotation
+
+    @property
+    def rotation(self):
+        """The operator's qualification: the pivot ref and mode of a rotated operator."""
+        return self.__dict__.get("_rotation")
+
+    @property
+    def rot_idx(self):
+        return None if self.rotation is None else self.rotation.index
+
+    def with_rotation(self, rotation):
+        if rotation is not None and not isinstance(rotation, RotationBinding):
+            raise TypeError("rotation bindings must be RotationBinding records")
+        result = self.copy()
+        result._rotation = rotation
+        return result
+
+    def to_attrs(self):
+        attrs = super().to_attrs()
+        if self.rotation is not None:
+            attrs["rotation"] = self.rotation.to_record()
+        return attrs
+
+    @classmethod
+    def from_attrs(cls, base, attrs):
+        return super().from_attrs(base, attrs).with_rotation(binding_from_record(attrs.get("rotation")))
+
+    def __eq__(self, other):
+        return isinstance(other, VEVObsInfo) and super().__eq__(other) and self.rotation == other.rotation
+
+    def __hash__(self):
+        return hash((super().__hash__(), self.rotation))
+
+    def _key_fields(self) -> tuple:
+        return super()._key_fields() + (self.rotation,)
+
+    @property
+    def key(self):
+        """The :class:`~sigmondsamplings.keys.VEVKey` of the qualified operator."""
+        native = self.native_key
+        if native is None:
+            return super().key
+        from ..identity import EnsembleKey
+        from ..keys import OperatorKey, VEVKey
+
+        return VEVKey(EnsembleKey.of(self.ensemble_info), OperatorKey(native.operator, self.rotation),
+                      self.re_im)
 
     @property
     def operator(self) -> Operator | None:
@@ -363,6 +429,16 @@ class OverlapObsInfo(ObservableInfo):
         self.diagonalize_time = int(diagonalize_time)
         name = name or f"Z2{'N' if self.normalize else ''}_{self.pivot_id}_{self.level.index}"
         super().__init__(name, index, op_type, re_im, ensemble_info, sector_info=sector_info)
+
+    @property
+    def key(self):
+        """The :class:`~sigmondsamplings.keys.OverlapKey`: operator, pivot level and convention."""
+        from ..identity import EnsembleKey
+        from ..keys import OperatorKey, OverlapKey
+        from ..metadata import RotationBinding
+
+        return OverlapKey(EnsembleKey.of(self.ensemble_info), OperatorKey(self.operator),
+                          RotationBinding(self.pivot_id, self.level.index), self.normalize)
 
     def to_attrs(self):
         return dict(super().to_attrs(), operator=self.operator.coordinate,

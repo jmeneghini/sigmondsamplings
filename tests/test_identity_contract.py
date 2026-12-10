@@ -93,7 +93,7 @@ def test_correlator_native_key_is_renamed_and_key_is_the_observable_key():
     info = CorrelatorObsInfo(native_key=native, ensemble_info=ENSEMBLE)
     assert info.native_key == native
     assert CorrelatorObsInfo(key=native, ensemble_info=ENSEMBLE).native_key == native  # legacy kwarg
-    assert isinstance(info.key, InfoKey) and info.key.ensemble == ENSEMBLE.key
+    assert info.key.native == native and info.key.ensemble == ENSEMBLE.key  # typed since step 3
     assert info.key == CorrelatorObsInfo(native_key=native, ensemble_info=REBINNED).key
 
 

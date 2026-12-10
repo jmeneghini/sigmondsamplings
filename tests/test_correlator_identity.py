@@ -1,0 +1,198 @@
+"""Step 3 of the observable key design: typed correlator-path keys and pivot IDs.
+
+Covers operator qualification, correlator/VEV/overlap/effective-energy keys,
+pivot IDs derived from input refs, and qualifications through import, matrix
+assembly, rotation, selection and export.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from pivot_data import spectrum
+
+from sigmondsamplings.correlators import CorrelatorIndex, SinglePivot
+from sigmondsamplings.correlators.effective import effective_energy
+from sigmondsamplings.correlators.matrix import CorrelatorMatrix
+from sigmondsamplings.identity import EnsembleKey
+from sigmondsamplings.info import EnsembleInfo, ObservableInfo
+from sigmondsamplings.io.loader import SigmondLoader
+from sigmondsamplings.io.writer import SigmondWriter
+from sigmondsamplings.keys import (
+    CorrelatorKey,
+    CorrelatorSeriesKey,
+    EffectiveEnergySeriesKey,
+    OperatorKey,
+    OverlapKey,
+    PointKey,
+    VEVKey,
+    unqualified,
+)
+from sigmondsamplings.metadata import RotationBinding
+from sigmondsamplings.observable_collection import ObservableCollection
+from sigmondsamplings.sampling import SigmondSampling
+
+SETTINGS = dict(norm_time=1, metric_time=1, diagonalize_time=3, min_inv_condition=1e-8)
+
+
+def solve(matrix, **changes):
+    return SinglePivot.from_matrix(matrix, **{**SETTINGS, **changes})
+
+
+def write(path, items):
+    SigmondWriter(create_backups=False).write_hdf5(str(path), list(items), group="g")
+    return path
+
+
+def bindings_of(collection):
+    """(native key, sink binding, source binding, component) of every correlator cell."""
+    return sorted(
+        (str(o.observable_info.native_key), o.observable_info.sink_rotation,
+         o.observable_info.source_rotation, o.observable_info.re_im)
+        for o in collection
+        if hasattr(o.observable_info, "sink_rotation")
+    )
+
+
+# -- keys -----------------------------------------------------------------------
+
+
+def test_correlator_keys_are_typed_and_qualified():
+    matrix, _ = spectrum()
+    cell = matrix.values.infos[2, 0, 1]
+    key = cell.key
+    assert isinstance(key, CorrelatorKey) and isinstance(key.series, CorrelatorSeriesKey)
+    assert key.time == 2 and key.native == cell.native_key and key.component == "re"
+    assert key.sink == OperatorKey(cell.sink) and key.hermitian
+    assert key.series.at(2) == key and key.series.at(3) != key
+    rebinned = EnsembleInfo(cell.ensemble_info.name, 12, num_bins=6)
+    assert type(cell)(native_key=cell.native_key, ensemble_info=rebinned).key == key
+
+    p = solve(matrix)
+    rotated = p.rotate(matrix).values.infos[2, 0, 1]
+    assert rotated.key.sink.rotation == RotationBinding(p.identifier, 0)
+    assert rotated.key.source.rotation == RotationBinding(p.identifier, 1)
+    assert rotated.key != rotated.with_rotation(None, None).key
+    assert unqualified(rotated.key) == rotated.with_rotation(None, None).key
+
+
+def test_vev_and_overlap_keys():
+    matrix, _ = spectrum(vevs=True)
+    vev = matrix.vevs.infos[1]
+    assert vev.key == VEVKey(EnsembleKey.of(vev.ensemble_info), OperatorKey(vev.operator))
+    qualified = vev.with_rotation(RotationBinding("abc", 1))
+    assert qualified.key.operator.rotation.index == 1 and qualified.key != vev.key
+    assert qualified.rot_idx == 1 and type(vev).from_attrs(qualified, qualified.to_attrs()) == qualified
+
+    p = solve(spectrum()[0])
+    amps = {op: SigmondSampling(np.full(13, 1.0 + k), ObservableInfo(op.coordinate, ensemble_info=p.ensemble_info),
+                                p.sampling_info)
+            for k, op in enumerate(p.rotated_operators)}
+    overlap = p.overlaps(amps)
+    info = overlap.infos[0, 1]
+    assert isinstance(info.key, OverlapKey) and info.key.level.pivot_id == p.identifier
+    assert info.name.startswith(f"Z2_{p.label}_")
+
+
+def test_effective_energy_point_keys_exclude_the_target():
+    matrix, _ = spectrum()
+    p = solve(matrix)
+    eff = effective_energy(p.rotate(matrix).diagonal(component="real"))
+    info = eff.infos[0, 1]
+    key = info.key
+    assert isinstance(key, PointKey) and isinstance(key.family, EffectiveEnergySeriesKey)
+    assert key.time == info.time and key.family.source.sink.rotation == RotationBinding(p.identifier, 1)
+    assert key.family.algorithm == "forward" and key.family.step == 1
+    assert eff.infos[1, 1].key.family == key.family and eff.infos[1, 1].key != key
+
+
+# -- pivot IDs ------------------------------------------------------------------
+
+
+def test_pivot_ids_follow_input_data_and_reproduce():
+    a, _ = spectrum(noise=0.001)
+    b, _ = spectrum(noise=0.002)
+    p, q = solve(a), solve(b)
+    assert p.identifier != q.identifier  # same settings and labels, different data
+    assert solve(a).identifier == p.identifier and solve(spectrum(noise=0.001)[0]).identifier == p.identifier
+    assert solve(a, diagonalize_time=4).identifier != p.identifier
+    assert len(p.identifier) == 64 and p.label == p.identifier[:8] and p.ref.digest == p.identifier
+
+
+def test_pivot_id_persists_and_legacy_files_recover_it(tmp_path):
+    matrix, _ = spectrum()
+    p = solve(matrix)
+    p.write(tmp_path / "p.hdf5")
+    assert SinglePivot.read(tmp_path / "p.hdf5").identifier == p.identifier
+
+    from dataclasses import replace
+
+    legacy = replace(p, input_refs=None)  # a pivot file written before input refs
+    assert legacy.ref is None and len(legacy.identifier) == 8
+    assert legacy.with_inputs(matrix).identifier == p.identifier
+    with pytest.raises(ValueError, match="build basis"):
+        legacy.with_inputs(matrix.select(matrix.operators[:2]))
+
+
+# -- qualifications through the correlator path ----------------------------------
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+def test_import_matrix_pivot_selection_export_keeps_qualifications(tmp_path, lazy):
+    matrix, _ = spectrum(noise=0.001)
+    p = solve(matrix)
+    rotated = p.rotate(matrix)
+    assert rotated.bindings == {op.coordinate: RotationBinding(p.identifier, k)
+                                for k, op in enumerate(p.rotated_operators)}
+    path = write(tmp_path / "rotated.hdf5", rotated.to_collection(include_vevs=False))
+
+    loader = SigmondLoader(str(path), lazy=lazy)
+    reassembled = loader.correlators.matrix(rotated.operators)
+    assert reassembled.bindings == rotated.bindings
+    assert bindings_of(reassembled.to_collection()) == bindings_of(rotated.to_collection())
+
+    ops = list(reversed(rotated.operators[1:]))
+    selected = reassembled.select(ops)
+    assert selected.bindings == {op.coordinate: rotated.bindings[op.coordinate] for op in ops}
+    for t, i, j in np.ndindex(selected.values.infos.shape):
+        cell = selected.values.infos[t, i, j]
+        assert cell.sink_rotation == rotated.bindings[ops[i].coordinate]
+        assert cell.source_rotation == rotated.bindings[ops[j].coordinate]
+        assert cell.time == selected.times[t]
+    diagonal = selected.diagonal(component="real")
+    keys = [diagonal.infos[t, k].key for t in range(diagonal.shape[0]) for k in range(2)]
+    assert all(k.sink.rotation == k.source.rotation is not None for k in keys)
+
+    exported = write(tmp_path / "exported.hdf5", selected.to_collection())
+    again = SigmondLoader(str(exported), lazy=lazy).observables
+    assert bindings_of(again) == bindings_of(selected.to_collection())
+    original = {o.observable_info.key: o.estimate for o in loader.observables}
+    assert {o.observable_info.key for o in again} <= set(original)
+
+
+def test_two_pivots_with_identical_labels_coexist_with_diagnostics(tmp_path):
+    a, _ = spectrum(noise=0.001)
+    b, _ = spectrum(noise=0.002)
+    p, q = solve(a), solve(b)
+    rp, rq = p.rotate(a), q.rotate(b)
+    cp, cq = rp.values[2, 0, 1], rq.values[2, 0, 1]
+    assert cp.observable_info.native_key == cq.observable_info.native_key
+    assert cp.observable_info.key != cq.observable_info.key
+
+    both = ObservableCollection([cp, cq])
+    assert len(both) == 2 and len(both.to_dict()) == 2
+
+    with pytest.raises(ValueError, match="ambiguous native key.*index each pivot"):
+        CorrelatorIndex.from_collection([cp, cq])
+    with pytest.raises(ValueError, match="Duplicate logical observable"):
+        write(tmp_path / "both.hdf5", [cp, cq])
+
+
+def test_a_matrix_rejects_mixed_qualifications_of_one_operator():
+    matrix, _ = spectrum()
+    infos = matrix.values.infos.copy()
+    infos[0, 0, 1] = infos[0, 0, 1].with_rotation(RotationBinding("pivotA", 0), None)
+    with pytest.raises(ValueError, match="carries 2 qualifications"):
+        CorrelatorMatrix(matrix.info, matrix.values._with_replaced_infos(infos))
+    with pytest.raises(ValueError, match="outside the basis"):
+        CorrelatorMatrix(matrix.info, matrix.values, bindings={"nope": None})

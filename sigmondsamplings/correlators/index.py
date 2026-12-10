@@ -91,7 +91,7 @@ class CorrelatorIndex:
         """
         correlators: dict[CorrelatorAtTimeInfo, SigmondData] = {}
         vevs: dict[Operator, SigmondData] = {}
-        names: dict[object, str] = {}
+        names: dict[object, object] = {}
         unparsed: list[tuple[str, str]] = []
         unrelated: list[str] = []
         first = None
@@ -114,10 +114,20 @@ class CorrelatorIndex:
                 raise ValueError(f"an index needs single observables, got an N-D array for {key}")
             label = key if isinstance(key, CorrelatorAtTimeInfo) else key.operator
             if label in names:
+                first_info = names[label]
+                from ..keys import unqualified
+
+                if first_info.key != info.key and unqualified(first_info.key) == unqualified(info.key):
+                    raise ValueError(
+                        f"ambiguous native key {key}: two observables with different operator "
+                        f"qualifications share it, e.g. from two pivots whose rotated levels have "
+                        f"the same labels. An index is keyed by native label; index each pivot's "
+                        f"output separately.\n  {first_info.key}\n  {info.key}"
+                    )
                 raise ValueError(
-                    f"duplicate semantic key {key}:\n  {names[label]!r}\n  {info.name!r}"
+                    f"duplicate semantic key {key}:\n  {first_info.name!r}\n  {info.name!r}"
                 )
-            names[label] = info.name
+            names[label] = info
             if first is None:
                 first = obs
             else:

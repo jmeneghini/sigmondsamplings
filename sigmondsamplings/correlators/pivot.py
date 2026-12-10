@@ -13,7 +13,7 @@ import logging
 import warnings
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from numbers import Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -23,6 +23,7 @@ import xarray as xr
 
 from ..analysis import analyzer_for
 from ..data import SigmondData
+from ..identity import EstimateRef, buffer_digest, derived_ref
 from ..info import EnsembleInfo, SamplingInfo
 from ..sampling import SigmondSampling
 from ..sampling_array import ArrayObsInfo
@@ -189,6 +190,14 @@ def _data(buffer, name, plan, ensemble, dims, coords):
                                 dim_names=dims, coords=coords, is_complex=np.iscomplexobj(buffer))
 
 
+def _input_refs(matrix, rephased: bool) -> tuple[str, ...]:
+    """Digests of the estimates a solve reads: the values, and the VEVs if they rephase."""
+    refs = [matrix.values.estimate.digest]
+    if rephased and matrix.vevs is not None:
+        refs.append(matrix.vevs.estimate.digest)
+    return tuple(refs)
+
+
 def _validate_matrix(matrix, numeric_type, *, finite=True):
     if not isinstance(matrix, CorrelatorMatrix) or not matrix.info.hermitian:
         raise PivotError("pivot requires a Hermitian CorrelatorMatrix")
@@ -282,6 +291,13 @@ class SinglePivot:
     The stored state is the solve (``gevp``), the normalization diagonal and
     the column phases; :attr:`transformation` and :attr:`zmatrix` derive from
     them. ``source_transformation`` records an improved basis's coefficients.
+
+    ``input_refs`` are the estimate refs (digests) of the matrix the pivot was
+    solved from. With the settings they define :attr:`ref`, whose digest is the
+    pivot ID (:attr:`identifier`): re-solving the same input reproduces it, and
+    pivots solved from different data never share it. A pivot file written
+    before input refs were recorded has an unknown identity (``ref is None``)
+    until :meth:`with_inputs` supplies the input matrix.
     """
 
     settings: PivotSettings
@@ -295,8 +311,11 @@ class SinglePivot:
     diagnostics: PivotDiagnostics
     _ensemble: EnsembleInfo
     _sampling: SamplingInfo | None
+    input_refs: tuple[str, ...] | None = None
 
     def __post_init__(self):
+        if self.input_refs is not None:
+            object.__setattr__(self, "input_refs", tuple(str(r) for r in self.input_refs))
         object.__setattr__(self, "norm_diagonal", _freeze(self.norm_diagonal))
         object.__setattr__(self, "column_phases", _freeze(self.column_phases))
         object.__setattr__(self, "_ensemble", deepcopy(self._ensemble))
@@ -343,21 +362,58 @@ class SinglePivot:
     def sampling_info(self) -> SamplingInfo | None:
         return deepcopy(self._sampling)
 
-    @property
-    def identifier(self) -> str:
-        """A short hash of what defines this pivot: ensemble, basis (and any source
-        coefficients), settings and rotated labels. Names derived observables."""
+    def _definition(self) -> dict:
         trans = self.source_transformation
-        state = json.dumps(dict(
+        return dict(
             ensemble=_ensemble_state(self._ensemble), operators=list(self.info.coordinates),
             subtract_vev=self.info.subtract_vev, settings=asdict(self.settings),
             rotated_operators=[op.coordinate for op in self.rotated_operators],
             source_operators=None if trans is None else [op.coordinate for op in trans.source_operators],
-        ), sort_keys=True)
-        digest = hashlib.sha256(state.encode())
+        )
+
+    @property
+    def ref(self) -> EstimateRef | None:
+        """The solve's ref: input matrix refs plus settings and basis (``None`` if unknown)."""
+        if self.input_refs is None:
+            return None
+        trans = self.source_transformation
+        params = dict(self._definition(), source_coefficients=None if trans is None
+                      else buffer_digest(trans.coefficients))
+        return derived_ref("single_pivot", [EstimateRef(r, "input") for r in self.input_refs], params)
+
+    @property
+    def identifier(self) -> str:
+        """The pivot ID that rotation bindings and overlaps carry.
+
+        The digest of :attr:`ref`. A pivot with unknown inputs falls back to the
+        legacy short hash of ensemble, basis, settings and labels, which earlier
+        files' bindings recorded; it cannot tell pivots solved from different
+        data apart.
+        """
+        ref = self.ref
+        if ref is not None:
+            return ref.digest
+        trans = self.source_transformation
+        digest = hashlib.sha256(json.dumps(self._definition(), sort_keys=True).encode())
         if trans is not None:
             digest.update(np.ascontiguousarray(trans.coefficients).tobytes())
         return digest.hexdigest()[:8]
+
+    @property
+    def label(self) -> str:
+        """A short display form of :attr:`identifier`, used in overlap names."""
+        return self.identifier[:8]
+
+    def with_inputs(self, matrix: CorrelatorMatrix) -> SinglePivot:
+        """This pivot with its identity re-derived from the matrix it was solved from.
+
+        For a pivot read from a file that predates recorded input refs. The
+        matrix must be the build matrix: same ensemble, basis and convention.
+        """
+        self._check_ensemble(matrix.values.ensemble_info, "with_inputs")
+        if matrix.operators != self.operators or matrix.info.subtract_vev != self.info.subtract_vev:
+            raise PivotError("with_inputs needs the pivot's build basis and convention")
+        return replace(self, input_refs=_input_refs(matrix, self.vev_rephased))
 
     @property
     def transformation(self) -> np.ndarray:
@@ -495,7 +551,8 @@ class SinglePivot:
         pivot = cls(settings=settings, info=matrix.info, rotated_operators=rotated, gevp=gevp,
                     norm_diagonal=diagonal, column_phases=phase, vev_rephased=bool(rephased),
                     source_transformation=matrix.transformation, diagnostics=diagnostics,
-                    _ensemble=matrix.values.ensemble_info, _sampling=matrix.sampling_info)
+                    _ensemble=matrix.values.ensemble_info, _sampling=matrix.sampling_info,
+                    input_refs=_input_refs(matrix, bool(rephased)))
         logger.info("single pivot: %s", pivot)
         logger.debug("build diagnostics: %s", pivot.summary())
         return pivot
@@ -527,15 +584,13 @@ class SinglePivot:
         ordered = matrix if matrix.operators == basis else matrix.select(basis)
         # Canonicalize input and output inside bounded time chunks, including
         # removing contraction roundoff as the native HermMat writer does.
-        rotated = ordered._transform(coefficients, self.rotated_operators,
-                                     canonical_hermitian=True)._replace(numeric_type=numeric_type)
         from ..metadata import RotationBinding
 
-        bindings = [RotationBinding(self.identifier, index) for index in range(len(rotated))]
-        infos = rotated.values.infos.copy()
-        for t, i, j in np.ndindex(infos.shape):
-            infos[t, i, j] = infos[t, i, j].with_rotation(bindings[i], bindings[j])
-        rotated = rotated._replace(values=rotated.values._with_replaced_infos(infos))
+        pivot_id = self.identifier
+        bindings = {op.coordinate: RotationBinding(pivot_id, index)
+                    for index, op in enumerate(self.rotated_operators)}
+        rotated = ordered._transform(coefficients, self.rotated_operators, canonical_hermitian=True,
+                                     bindings=bindings)._replace(numeric_type=numeric_type)
         if matrix.info.subtract_vev or not self.vev_rephased:
             return rotated._replace(vevs=None)
         if rotated.vevs is not None:
@@ -661,7 +716,9 @@ class SinglePivot:
         infos = np.empty((len(self.operators), len(labels)), dtype=object)
         for i, op in enumerate(self.operators):
             for j, level in enumerate(ordered):
+                name = f"Z2{'N' if normalize else ''}_{self.label}_{parse_operator(level).index}"
                 infos[i, j] = OverlapObsInfo(op, level, pivot_id=pivot_id, normalize=normalize,
+                                             name=name,
                                              norm_time=s.norm_time, metric_time=s.metric_time,
                                              diagonalize_time=s.diagonalize_time,
                                              ensemble_info=self.ensemble_info, index=i)
@@ -740,6 +797,7 @@ class SinglePivot:
             rotated_operators=[op.coordinate for op in self.rotated_operators],
             vev_rephased=self.vev_rephased, ensemble=_ensemble_state(self._ensemble),
             sampling=_sampling_state(self._sampling),
+            input_refs=None if self.input_refs is None else list(self.input_refs),
             source_operators=None if trans is None else [op.coordinate for op in trans.source_operators],
             gevp=gevp, null_space=null, diagnostics=diagnostics)
         arrays = {"norm_diagonal": self.norm_diagonal, "column_phases": self.column_phases,
@@ -796,7 +854,8 @@ class SinglePivot:
                     tuple(parse_operator(op) for op in ops), arrays["source_coefficients"]),
                 diagnostics=PivotDiagnostics(**section("diagnostics", meta["diagnostics"])),
                 _ensemble=EnsembleInfo(**meta["ensemble"]),
-                _sampling=None if meta["sampling"] is None else SamplingInfo(**meta["sampling"]))
+                _sampling=None if meta["sampling"] is None else SamplingInfo(**meta["sampling"]),
+                input_refs=meta.get("input_refs"))
             pivot._validate()
             return pivot
         except PivotError:

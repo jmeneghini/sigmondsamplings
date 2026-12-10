@@ -107,6 +107,10 @@ def canonical(value: Any) -> Any:
         return ["list", [canonical(item) for item in value]]
     if isinstance(value, (set, frozenset)):
         return ["set", sorted((canonical(item) for item in value), key=_json)]
+    coordinate = getattr(type(value), "coordinate", None)
+    if isinstance(coordinate, property) and hasattr(value, "channel"):
+        # Operators compare by their canonical coordinate, not their fields.
+        return ["operator", value.coordinate]
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return [
             type(value).__name__,

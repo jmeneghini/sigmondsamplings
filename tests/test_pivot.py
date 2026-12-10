@@ -281,7 +281,7 @@ def test_overlap_writer_roundtrip(tmp_path):
         assert info.normalize and info.norm_time == 1
         original = overlaps.sel(operator=info.operator.coordinate, level=info.level.coordinate)
         np.testing.assert_array_equal(value.data, original.data)
-        assert info.name == f'Z2N_{p.identifier}_{info.level.index}'
+        assert info.name == f'Z2N_{p.label}_{info.level.index}'
         assert info.index == p.operators.index(info.operator)
         assert 3 <= len(info.name) <= 64 and ' ' not in info.name  # Sigmond's name rules
     assert len({(v.observable_info.name, v.observable_info.index) for v in loaded}) == 9

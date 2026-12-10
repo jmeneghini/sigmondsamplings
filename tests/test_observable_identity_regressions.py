@@ -12,7 +12,7 @@ remove the marker in the same change and name the test in that step's exit condi
 | equal_metadata_estimates_both_survive | passes since step 1 |
 | ensemble_equality_and_hash_agree | passes since step 1 |
 | reim_pairing_respects_simplicity | passes since step 2 |
-| matrix_export_keeps_pivot_bindings | step 3 |
+| matrix_export_keeps_pivot_bindings | passes since step 3 |
 | replaced_view_does_not_alias_samples | step 5 |
 """
 
@@ -84,7 +84,6 @@ def test_reim_pairing_respects_simplicity(tmp_path, lazy):
     assert not any(obs.is_complex for obs in loaded)
 
 
-@regression("3", "matrix export rebuilds keys from operators and drops the cells' pivot bindings")
 def test_matrix_export_keeps_pivot_bindings():
     matrix, _ = spectrum()
     pivot = SinglePivot.from_matrix(

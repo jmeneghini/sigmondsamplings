@@ -166,6 +166,14 @@ class CorrelatorSource:
             return self.sink_rotation.index
         return None
 
+    def series_key(self, ensemble):
+        """The :class:`~.keys.CorrelatorSeriesKey` this source names on ``ensemble``."""
+        from .keys import correlator_series_key
+
+        return correlator_series_key(ensemble, self.correlator.sink, self.correlator.source,
+                                     self.hermitian, self.subtract_vev, self.re_im,
+                                     self.sink_rotation, self.source_rotation)
+
     def to_record(self):
         return dict(source_kind="correlator", correlator=self.correlator.to_sigmond(),
                     hermitian=self.hermitian, subtract_vev=self.subtract_vev, re_im=self.re_im,
@@ -196,6 +204,14 @@ class SeriesInfo:
     @property
     def rot_idx(self):
         return None
+
+    def series_key(self, ensemble):
+        """The :class:`~.keys.NamedSeriesKey` of this series on ``ensemble``."""
+        from .identity import EnsembleKey
+        from .keys import NamedSeriesKey
+
+        return NamedSeriesKey(EnsembleKey.of(ensemble), self.parent_identity, self.coordinates,
+                              self.sector_info)
 
     @property
     def latex_str(self):
@@ -305,6 +321,14 @@ class EffectiveEnergyInfo:
     @property
     def energy(self):
         return None if self.target is None else self.target.energy
+
+    def series_key(self, ensemble):
+        """The :class:`~.keys.EffectiveEnergySeriesKey` on ``ensemble``; ``target`` is not identity."""
+        from .identity import EnsembleKey
+        from .keys import EffectiveEnergySeriesKey
+
+        return EffectiveEnergySeriesKey(EnsembleKey.of(ensemble), self.source.series_key(ensemble),
+                                        self.kind, self.step, self.time_extent, self.subtract_const)
 
     @property
     def time_offset(self):
@@ -435,6 +459,21 @@ class AtObsInfo(ObservableInfo):
     @latex_str.setter
     def latex_str(self, value):
         self._latex_str = value
+
+    @property
+    def key(self):
+        """A family's point key (``element.series_key(...).at(coord, value)``).
+
+        Elements without a typed family yet (derived and prediction series) keep
+        the generic ``InfoKey`` adapter.
+        """
+        series_key = getattr(self.element, "series_key", None)
+        if series_key is None:
+            return super().key
+        from .keys import PointKey
+
+        family = series_key(self.ensemble_info)
+        return PointKey(family.ensemble, family, self.coord, self.value)
 
     def _key_fields(self):
         return (identity_json(_ensemble_free(self.identity_record, self.ensemble_info)),)

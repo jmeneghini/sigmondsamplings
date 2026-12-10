@@ -1,0 +1,315 @@
+"""Typed observable keys for the correlator path (observable key design, step 3).
+
+Every key here is an immutable, hashable :class:`~.identity.ObservableKey`, so
+it carries the :class:`~.identity.EnsembleKey` and never the ensemble
+description. A *family* key (a correlator or effective-energy series, a named
+series) binds one coordinate through ``.at(...)``, which returns its *point*
+key:
+
+* :class:`OperatorKey` is a native operator plus its optional qualification: the
+  pivot ref and local mode (a :class:`~.metadata.RotationBinding`) of a rotated
+  operator. Two pivots that both name their levels ``ROT 0, 1, ...`` therefore
+  produce distinct keys for the same native label.
+* :class:`CorrelatorSeriesKey` holds independently qualified sink and source,
+  the stored convention (ordered or Hermitian, raw or connected) and the
+  represented part; ``.at(t)`` gives a :class:`CorrelatorKey`.
+* :class:`VEVKey`, :class:`OverlapKey`, :class:`EffectiveEnergySeriesKey` and
+  :class:`NamedSeriesKey` cover the other elements of the correlator path;
+  :class:`PointKey` binds one coordinate of any non-correlator family.
+
+The native Sigmond record of a correlator or VEV key is :attr:`native`; the
+qualification lives only in Python and in SS metadata.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from .identity import EnsembleKey, ObservableKey
+
+if TYPE_CHECKING:
+    from .correlators.keys import CorrelatorAtTimeInfo, VEVInfo
+    from .correlators.operators import Operator
+    from .info import SectorInfo
+    from .metadata import RotationBinding
+
+
+def _check_component(component: str) -> str:
+    if component not in ("re", "im"):
+        raise ValueError(f"component must be 're' or 'im', got {component!r}")
+    return component
+
+
+def _check_binding(binding) -> None:
+    from .metadata import RotationBinding
+
+    if binding is not None and not isinstance(binding, RotationBinding):
+        raise TypeError("a qualification must be a RotationBinding or None")
+
+
+@dataclass(frozen=True)
+class OperatorKey:
+    """A native operator, optionally qualified by the pivot that defines it.
+
+    ``rotation`` is the pivot ref and local mode index of a rotated operator.
+    Operator keys carry no ensemble: an unqualified operator is a definition,
+    and a qualified one is ensemble-specific through its pivot ref.
+    """
+
+    operator: Operator
+    rotation: RotationBinding | None = None
+
+    def __post_init__(self):
+        from .correlators.operators import parse_operator
+
+        if isinstance(self.operator, str):
+            object.__setattr__(self, "operator", parse_operator(self.operator))
+        _check_binding(self.rotation)
+
+    @property
+    def sector_info(self) -> SectorInfo:
+        return self.operator.channel.to_sector()
+
+    @property
+    def coordinate(self) -> str:
+        return self.operator.coordinate
+
+    def __str__(self) -> str:
+        if self.rotation is None:
+            return self.coordinate
+        return f"{self.coordinate} @ pivot {self.rotation.pivot_id[:8]}"
+
+
+def _summary(sink: OperatorKey, source: OperatorKey) -> SectorInfo:
+    from .info import SectorInfo
+
+    a, b = sink.sector_info, source.sector_info
+    return a if a == b else SectorInfo()
+
+
+@dataclass(frozen=True)
+class CorrelatorSeriesKey(ObservableKey):
+    """A correlator family over source time.
+
+    ``hermitian`` and ``subtract_vev`` are the stored convention; ``component``
+    the represented part. ``sink`` and ``source`` are qualified independently.
+    """
+
+    sink: OperatorKey
+    source: OperatorKey
+    hermitian: bool = False
+    subtract_vev: bool = False
+    component: str = "re"
+
+    def __post_init__(self):
+        super().__post_init__()
+        if type(self.hermitian) is not bool or type(self.subtract_vev) is not bool:
+            raise TypeError("correlator flags must be boolean")
+        _check_component(self.component)
+
+    def at(self, time: int) -> CorrelatorKey:
+        """The point key at source time ``time``."""
+        return CorrelatorKey(self.ensemble, self, time)
+
+    @property
+    def sector_info(self) -> SectorInfo:
+        """Fields known and equal at both endpoints."""
+        return _summary(self.sink, self.source)
+
+    @property
+    def is_qualified(self) -> bool:
+        return self.sink.rotation is not None or self.source.rotation is not None
+
+    def __str__(self) -> str:
+        flags = "".join((" HermMat" if self.hermitian else "", " SubVEV" if self.subtract_vev else ""))
+        return f"C[{self.sink} | {self.source}]{flags} {self.component}"
+
+
+@dataclass(frozen=True)
+class CorrelatorKey(ObservableKey):
+    """One correlator at source time ``time``; build it with :meth:`CorrelatorSeriesKey.at`."""
+
+    series: CorrelatorSeriesKey
+    time: int
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not isinstance(self.series, CorrelatorSeriesKey):
+            raise TypeError("series must be a CorrelatorSeriesKey")
+        if self.series.ensemble != self.ensemble:
+            raise ValueError("a point key and its series must share an ensemble")
+        if isinstance(self.time, bool) or int(self.time) != self.time:
+            raise ValueError(f"source time must be an integer, got {self.time!r}")
+        object.__setattr__(self, "time", int(self.time))
+
+    def __getattr__(self, name: str) -> Any:
+        # Delegate series facets (sink, source, flags, component, sector_info).
+        if name.startswith("__") or name in ("series", "time", "ensemble"):
+            raise AttributeError(name)
+        return getattr(self.series, name)
+
+    @property
+    def native(self) -> CorrelatorAtTimeInfo:
+        """The native ``<CorrT>`` record (without qualification or component)."""
+        from .correlators.keys import CorrelatorAtTimeInfo, CorrelatorInfo
+
+        s = self.series
+        return CorrelatorAtTimeInfo(CorrelatorInfo(s.sink.operator, s.source.operator), self.time,
+                                    s.hermitian, s.subtract_vev)
+
+    def __str__(self) -> str:
+        return f"{self.series} t={self.time}"
+
+
+@dataclass(frozen=True)
+class VEVKey(ObservableKey):
+    """The vacuum expectation value of a (possibly qualified) operator."""
+
+    operator: OperatorKey
+    component: str = "re"
+
+    def __post_init__(self):
+        super().__post_init__()
+        _check_component(self.component)
+
+    @property
+    def sector_info(self) -> SectorInfo:
+        return self.operator.sector_info
+
+    @property
+    def native(self) -> VEVInfo:
+        from .correlators.keys import VEVInfo
+
+        return VEVInfo(self.operator.operator)
+
+    def __str__(self) -> str:
+        return f"<{self.operator}> {self.component}"
+
+
+@dataclass(frozen=True)
+class OverlapKey(ObservableKey):
+    """A single-pivot overlap ``|Z|^2`` (``Z2``) or its row-normalized form (``Z2N``).
+
+    ``level`` is the pivot ref and rotated level; the pivot ref fixes the solve
+    times, so they are not part of the key.
+    """
+
+    operator: OperatorKey
+    level: RotationBinding
+    normalize: bool = False
+
+    def __post_init__(self):
+        from .metadata import RotationBinding
+
+        super().__post_init__()
+        if not isinstance(self.level, RotationBinding):
+            raise TypeError("an overlap level must be a RotationBinding")
+
+    @property
+    def sector_info(self) -> SectorInfo:
+        return self.operator.sector_info
+
+    def __str__(self) -> str:
+        return f"{'Z2N' if self.normalize else 'Z2'}[{self.operator}, level {self.level.index}]"
+
+
+@dataclass(frozen=True)
+class NamedSeriesKey(ObservableKey):
+    """A named family over coordinates: a generic series from a user array.
+
+    ``parent`` is the canonical identity record (JSON) of what the series came
+    from, ``coordinates`` the non-time coordinates that select it.
+    """
+
+    parent: str
+    coordinates: tuple = ()
+    sector: Any = None
+
+    def at(self, coord: str, value) -> PointKey:
+        return PointKey(self.ensemble, self, coord, value)
+
+    @property
+    def sector_info(self):
+        from .info import SectorInfo
+
+        return self.sector if self.sector is not None else SectorInfo()
+
+
+@dataclass(frozen=True)
+class EffectiveEnergySeriesKey(ObservableKey):
+    """An effective energy family: source family, algorithm and prescription.
+
+    ``source`` is a :class:`CorrelatorSeriesKey` or a :class:`NamedSeriesKey`.
+    A known energy target is an analysis association on the info, not identity.
+    """
+
+    source: ObservableKey
+    algorithm: str = "forward"
+    step: int = 1
+    time_extent: int | None = None
+    subtract_const: float = 0.0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not isinstance(self.source, (CorrelatorSeriesKey, NamedSeriesKey)):
+            raise TypeError("an effective energy source must be a series key")
+        if self.source.ensemble != self.ensemble:
+            raise ValueError("an effective energy and its source must share an ensemble")
+
+    def at(self, time) -> PointKey:
+        return PointKey(self.ensemble, self, "time", time)
+
+    @property
+    def sector_info(self):
+        return self.source.sector_info
+
+
+@dataclass(frozen=True)
+class PointKey(ObservableKey):
+    """One value of a non-correlator family at a typed coordinate."""
+
+    family: ObservableKey
+    coord: str
+    value: Any
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not isinstance(self.family, (EffectiveEnergySeriesKey, NamedSeriesKey)):
+            raise TypeError("a point key needs a family key")
+        if self.family.ensemble != self.ensemble:
+            raise ValueError("a point key and its family must share an ensemble")
+        if not isinstance(self.coord, str) or not self.coord:
+            raise ValueError("coord must be a nonempty string")
+
+    @property
+    def time(self):
+        return self.value if self.coord == "time" else None
+
+    @property
+    def sector_info(self):
+        return self.family.sector_info
+
+    def __str__(self) -> str:
+        return f"{type(self.family).__name__}[{self.coord}={self.value}]"
+
+
+def correlator_series_key(ensemble, sink, source, hermitian, subtract_vev, component,
+                          sink_rotation=None, source_rotation=None) -> CorrelatorSeriesKey:
+    """A correlator series key from native parts and endpoint qualifications."""
+    return CorrelatorSeriesKey(EnsembleKey.of(ensemble), OperatorKey(sink, sink_rotation),
+                               OperatorKey(source, source_rotation), bool(hermitian),
+                               bool(subtract_vev), component)
+
+
+def unqualified(key: ObservableKey) -> ObservableKey:
+    """``key`` with every operator qualification removed (its native-label projection)."""
+    if isinstance(key, OperatorKey):
+        return OperatorKey(key.operator)
+    if not dataclasses.is_dataclass(key):
+        return key
+    changes = {f.name: unqualified(getattr(key, f.name)) for f in dataclasses.fields(key)
+               if isinstance(getattr(key, f.name), (OperatorKey, ObservableKey))
+               and f.name != "ensemble"}
+    return dataclasses.replace(key, **changes) if changes else key
