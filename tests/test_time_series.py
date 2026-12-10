@@ -13,10 +13,9 @@ from sigmondsamplings.info import EnsembleInfo, ObservableInfo, SamplingInfo, Se
 from sigmondsamplings.io.loader import SigmondLoader
 from sigmondsamplings.io.writer import SigmondWriter
 from sigmondsamplings.labels import coordinate_label, effective_energy_label, energy_symbol, normalized_energy_symbol
-from sigmondsamplings.metadata import AtObsInfo, EffectiveEnergyInfo, SeriesInfo
+from sigmondsamplings.metadata import PointObsInfo, EffectiveEnergyInfo, SeriesInfo
 from sigmondsamplings.plotting import SeriesPlotter, SeriesStyle
 from sigmondsamplings.sampling import SigmondSampling
-from sigmondsamplings.sampling_array import ArrayObsInfo
 
 ENS = EnsembleInfo("time_test", 12, temporal_extent=32)
 PLAN = SamplingInfo.jackknife_for(ENS)
@@ -25,7 +24,7 @@ PLAN = SamplingInfo.jackknife_for(ENS)
 def numeric(times=(0, 1, 2, 3, 4, 5), *, ens=ENS):
     times = np.asarray(times)
     values = np.exp(-.3 * times.astype(float))[:, None] * np.ones((1, 13))
-    return SigmondData.from_data(values, ArrayObsInfo("C", ensemble_info=ens), PLAN,
+    return SigmondData.from_data(values, ObservableInfo("C", ensemble_info=ens), PLAN,
                                  dim_names=["time"], coords={"time": times})
 
 
@@ -34,7 +33,7 @@ def annotated(times=(0, 1, 2, 3, 4), *, element=None):
     data = numeric(times)
     infos = np.empty(len(times), dtype=object)
     for i, time in enumerate(times):
-        infos[i] = AtObsInfo(element, "time", time, ensemble_info=ENS)
+        infos[i] = PointObsInfo.of(element, "time", time, ensemble_info=ENS)
     return data._with_replaced_infos(infos)
 
 
@@ -66,10 +65,17 @@ def test_elements_for_generic_series_are_scalar_and_named_for_other_dims():
     element = data.ts.elements
     assert element.dims == () and isinstance(element.item(), SeriesInfo)
     assert element.item().coordinates == ()
+    # A placeholder cell is a point of the series it was created in: stacking
+    # copies keeps their family, and a new array's cells are named by its coords.
     stacked = SigmondData.stack([data, data], dim_name="series", coords=["a", "b"])
     elements = stacked.ts.elements
     assert elements.dims == ("series",)
-    assert elements.sel(series="a").item().coordinates == (("series", "a"),)
+    assert elements.sel(series="a").item() == element.item()
+    two = SigmondData.from_data(np.stack([data.data, data.data]), "C", PLAN,
+                                dim_names=("series", "time"),
+                                coords={"series": ["a", "b"], "time": data.coords["time"]},
+                                ensemble_info=ENS)
+    assert two.ts.elements.sel(series="a").item().coordinates == (("series", "a"),)
     assert stacked.ts.axis.offset == 0 and stacked.ts.axis.extent == 32
 
 
@@ -139,7 +145,7 @@ def test_axis_is_computed_and_the_view_has_no_independent_state():
     assert view.axis.offset == .5
     infos = data.infos.copy()
     for i, info in enumerate(infos):
-        infos[i] = AtObsInfo(replace(info.element, step=2), "time", info.time, ensemble_info=ENS)
+        infos[i] = PointObsInfo.of(replace(info.element, step=2), "time", info.time, ensemble_info=ENS)
     data._infos = infos
     assert view.axis.offset == 1 and data.ts.axis.offset == 1
     assert "ts" not in vars(data) and "axis" not in vars(data)
@@ -204,12 +210,12 @@ def test_explicit_element_or_context_disagreement_is_diagnosed(problem):
     data = annotated(element=EffectiveEnergyInfo(SeriesInfo('{}'), time_extent=32))
     infos = data.infos.copy()
     if problem == "element":
-        infos[1] = AtObsInfo(replace(infos[1].element, step=2), "time", 1, ensemble_info=ENS)
+        infos[1] = PointObsInfo.of(replace(infos[1].element, step=2), "time", 1, ensemble_info=ENS)
     elif problem == "component":
         infos[1] = infos[1].copy()
         infos[1].re_im = "im"
     else:
-        infos[1] = AtObsInfo(infos[1].element, "time", 99, ensemble_info=ENS)
+        infos[1] = PointObsInfo.of(infos[1].element, "time", 99, ensemble_info=ENS)
     invalid = data._with_replaced_infos(infos)
     with pytest.raises(ValueError, match="inconsistent|disagrees"):
         invalid.ts.elements

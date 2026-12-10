@@ -9,9 +9,10 @@ from numbers import Integral, Real
 
 import numpy as np
 
+from .identity import canonical
 from .info import INDEP_ENSEMBLE, ObservableInfo, SectorInfo, register_obs_kind
 from .metadata import (
-    VERSION, AtObsInfo, CorrelatorSource, _ensemble_free, _json, _version, ensemble_record,
+    VERSION, CorrelatorSource, PointObsInfo, _ensemble_free, _json, _version, ensemble_record,
     generated_name, identity_json, observable_record,
 )
 
@@ -82,6 +83,14 @@ class DerivedElement:
     @property
     def rot_idx(self):
         return None
+
+    def series_key(self, ensemble):
+        """The :class:`~.keys.DerivedSeriesKey` of this derivation on ``ensemble``."""
+        from .identity import EnsembleKey
+        from .keys import DerivedSeriesKey
+
+        return DerivedSeriesKey(EnsembleKey.of(ensemble), self.operation, self.operands,
+                                self.sector_info, self.time_offset, self.time_extent)
 
     @property
     def latex_str(self):
@@ -196,9 +205,12 @@ def arithmetic_info(operation, inputs):
     records, labels = [], []
     for item in inputs:
         if isinstance(item, ObservableInfo):
-            if at_time and isinstance(item, AtObsInfo):
-                record = dict(element=item.element.to_record(), context=dict(index=item.index,
-                              re_im=item.re_im, op_type=item.op_type, ensemble=ensemble_record(item.ensemble_info)))
+            if at_time and isinstance(item, PointObsInfo):
+                # A time-aligned operand is its family and context; the shared
+                # time belongs to the result, so every time gets one derived family.
+                key = item.key
+                record = dict(family=canonical(key.family), coord=key.coord, index=key.index,
+                              op_type=key.op_type, component=key.component)
                 label = item._latex_str if item._latex_str is not None else item.element.latex_str
             elif at_time and getattr(item, "native_key", None) is not None and hasattr(item, "hermitian"):
                 source = CorrelatorSource(item.element, item.hermitian, item.subtract_vev,
@@ -220,4 +232,6 @@ def arithmetic_info(operation, inputs):
     offset = offsets[0] if offsets and all(value == offsets[0] for value in offsets) else (None if offsets else 0.0)
     extent = extents[0] if extents and all(value == extents[0] for value in extents) else None
     element = DerivedElement(operation, tuple(records), sector, tuple(labels), offset, extent)
-    return AtObsInfo(element, "time", times[0], ensemble_info=ensemble) if at_time else DerivedObsInfo(element, ensemble_info=ensemble)
+    if at_time:
+        return PointObsInfo.of(element, "time", times[0], ensemble_info=ensemble)
+    return DerivedObsInfo(element, ensemble_info=ensemble)

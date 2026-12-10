@@ -17,8 +17,8 @@ from typing import Literal
 import numpy as np
 
 from ..data import SigmondData
-from ..metadata import AtObsInfo, EffectiveEnergyInfo, source_elements
-from ..sampling_array import ArrayObsInfo
+from ..info import ObservableInfo
+from ..metadata import EffectiveEnergyInfo, PointObsInfo, source_elements
 from . import _kernels
 from .operators import _int
 
@@ -110,7 +110,7 @@ def effective_energy(
         A ``SigmondData`` with the same dims. Its ``time`` coord is the source
         time ``t`` of each value (see :func:`effective_time_offset` for where
         Sigmond draws it), and it holds only times whose inputs are all
-        present. Each cell carries an :class:`AtObsInfo` effective-energy element.
+        present. Each cell carries a :class:`~sigmondsamplings.metadata.PointObsInfo` of its effective-energy family.
         The central value is the effective energy of the full-sample
         correlator, not a mean over resamples.
 
@@ -205,13 +205,14 @@ def effective_energy(
     out = np.moveaxis(energy[..., keep, :], -2, axis)
     coords = {dim: corr.coords[dim] for dim in corr.dims if dim in corr.coords}
     coords[TIME] = times[keep]
-    info = ArrayObsInfo("effective_energy", ensemble_info=corr.ensemble_info)
+    info = ObservableInfo("effective_energy", ensemble_info=corr.ensemble_info)
     infos = np.empty(out.shape[:-1], dtype=object)
     along = np.moveaxis(infos, axis, -1)
     for index in np.ndindex(elements.shape):
         element = EffectiveEnergyInfo(elements[index], kind, step, T, subtract_const)
         for position, time in enumerate(times[keep]):
-            along[index + (position,)] = AtObsInfo(element, "time", time, ensemble_info=corr.ensemble_info)
+            along[index + (position,)] = PointObsInfo.of(element, "time", time,
+                                                         ensemble_info=corr.ensemble_info)
     return SigmondData.from_data(
         out, info, corr.sampling_info, dim_names=corr.dims, coords=coords,
         ensemble_info=corr.ensemble_info, infos=infos,

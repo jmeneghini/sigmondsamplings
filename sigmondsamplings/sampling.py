@@ -175,9 +175,9 @@ class SigmondSampling(SigmondData):
         """
         from .energy_levels import EnergyObsInfo, SHEnergyObsInfo
         from .arithmetic import DerivedObsInfo, arithmetic_info
-        from .metadata import AtObsInfo
+        from .metadata import PointObsInfo
 
-        if isinstance(self.observable_info, (DerivedObsInfo, AtObsInfo)):
+        if isinstance(self.observable_info, (DerivedObsInfo, PointObsInfo)):
             return arithmetic_info("reference", [self.observable_info, samp.observable_info])
 
         new_obs_info = self.observable_info.copy()

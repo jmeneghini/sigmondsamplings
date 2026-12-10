@@ -24,9 +24,8 @@ import xarray as xr
 from ..analysis import analyzer_for
 from ..data import SigmondData
 from ..identity import EstimateRef, buffer_digest, derived_ref
-from ..info import EnsembleInfo, SamplingInfo
+from ..info import EnsembleInfo, ObservableInfo, SamplingInfo
 from ..sampling import SigmondSampling
-from ..sampling_array import ArrayObsInfo
 from . import _kernels
 from .keys import CorrelatorMatrixInfo
 from .matrix import CorrelatorMatrix, Transformation, _joint_resample, _ratio
@@ -186,7 +185,7 @@ def _sampling_state(plan):
 
 
 def _data(buffer, name, plan, ensemble, dims, coords):
-    return SigmondData.from_data(buffer, ArrayObsInfo(name, ensemble_info=ensemble), plan,
+    return SigmondData.from_data(buffer, ObservableInfo(name, ensemble_info=ensemble), plan,
                                 dim_names=dims, coords=coords, is_complex=np.iscomplexobj(buffer))
 
 
@@ -713,7 +712,7 @@ class SinglePivot:
                 raise PivotError(f"zero/nonfinite overlap row: {self.operators[np.flatnonzero(invalid)[0]].coordinate}")
             buffer /= sums[:, None, None]
         coords = {"operator": list(self.info.coordinates), "level": ordered}
-        parent = ArrayObsInfo("pivot_z2_normalized" if normalize else "pivot_z2", ensemble_info=self.ensemble_info)
+        parent = ObservableInfo("pivot_z2_normalized" if normalize else "pivot_z2", ensemble_info=self.ensemble_info)
         s, pivot_id = self.settings, self.identifier
         infos = np.empty((len(self.operators), len(labels)), dtype=object)
         for i, op in enumerate(self.operators):

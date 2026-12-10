@@ -667,7 +667,7 @@ class ObservableInfo:
                 "use SigmondData.reinterpret(...) or .named(...), which return new snapshots"
             )
         elif name == "ensemble_info":
-            old = self.__dict__.get("ensemble_info")
+            old = getattr(self, "ensemble_info", None)
             if old is not None and getattr(old, "name", None) != getattr(value, "name", None):
                 warn_snapshot_edit(
                     f"setting {type(self).__name__}.ensemble_info to another ensemble changes "

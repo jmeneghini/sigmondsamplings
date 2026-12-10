@@ -15,7 +15,7 @@ from sigmondsamplings.io.obsmeta import fields_for
 from sigmondsamplings.io.writer import SigmondWriter
 from sigmondsamplings.observable_collection import ObservableCollection
 from sigmondsamplings.sampling import SigmondSampling
-from sigmondsamplings.sampling_array import ArrayObsInfo, SigmondDataArray
+from sigmondsamplings.sampling_array import SigmondDataArray
 from sigmondsamplings.cli.query import attr_records
 
 SECTOR = SectorInfo(B=0, Q=0, S=0, C=0, twoI=2, twoI3=0, twoJ=0,
@@ -60,7 +60,7 @@ def test_sector_validation_display_and_unknown_values():
     assert "d" in SECTOR._repr_latex_()
 
 
-@pytest.mark.parametrize("kind", [ObservableInfo, EnergyObsInfo, ArrayObsInfo])
+@pytest.mark.parametrize("kind", [ObservableInfo, EnergyObsInfo])
 def test_normalization_and_copied_edits(kind):
     a = kind("first", sector_info=SECTOR, psq=0, irrep="A1um")
     b = a.copy()
@@ -127,7 +127,7 @@ def test_sector_survives_analysis_filters_copies_and_summaries():
         assert frame.iloc[0][field.name] == getattr(SECTOR, field.name)
     records = {r["attribute"]: r["count"] for r in attr_records(collection, ["name"])}
     assert records["twoI"] == records["psq"] == records["strangeness"] == 1
-    parent = ArrayObsInfo("array", ensemble_info=ENS, sector_info=SECTOR)
+    parent = ObservableInfo("array", ensemble_info=ENS, sector_info=SECTOR)
     array = SigmondDataArray.from_data(np.zeros((2, JACK.num_resamplings + 1)), parent, JACK)
     assert array[0].observable_info.sector_info == SECTOR
 

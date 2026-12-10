@@ -10,7 +10,7 @@ import numpy as np
 
 from .info import INDEP_ENSEMBLE, ObservableInfo, SectorInfo
 from .metadata import (
-    VERSION, AtObsInfo, EnergyTarget, _json, _scalar, _version, identity_json,
+    VERSION, EnergyTarget, PointObsInfo, _json, _scalar, _version, identity_json,
     observable_record,
 )
 
@@ -48,6 +48,14 @@ class PredictionSeriesInfo:
     def rot_idx(self):
         # A prediction is not itself a fitted level or a pivot mode.
         return None
+
+    def series_key(self, ensemble):
+        """The :class:`~.keys.PredictionSeriesKey` on ``ensemble``; ``target`` is in the ID."""
+        from .identity import EnsembleKey
+        from .keys import PredictionSeriesKey
+
+        return PredictionSeriesKey(EnsembleKey.of(ensemble), self.series_id, self.dim,
+                                   self.sector_info)
 
     @property
     def latex_str(self):
@@ -124,7 +132,6 @@ def _prediction_descriptor(predictions, coordinates, dim, *, sector_info=None, t
 def _wrap_predictions(predictions, coordinates, dim, descriptor):
     """Wrap existing scalar predictions with at-coordinate cells; never reevaluate."""
     from .data import SigmondData
-    from .sampling_array import ArrayObsInfo
     predictions = list(predictions)
     coordinates = np.asarray(coordinates)
     if coordinates.ndim != 1 or len(predictions) != len(coordinates) or not predictions:
@@ -137,11 +144,11 @@ def _wrap_predictions(predictions, coordinates, dim, descriptor):
         raise ValueError("Prediction coordinates must be unique")
     if any(p.ndim for p in predictions):
         raise ValueError("Prediction wrapping requires scalar samplings")
-    cells = [p.with_observable_info(AtObsInfo(descriptor, dim, c, ensemble_info=p.ensemble_info,
+    cells = [p.with_observable_info(PointObsInfo.of(descriptor, dim, c, ensemble_info=p.ensemble_info,
                         latex_str=("" if descriptor.label == "" else
                             getattr(p.observable_info, "_latex_str", None) if descriptor.label is None else None)))
              for p,c in zip(predictions, coordinates)]
     ensemble = predictions[0].ensemble_info if all(p.ensemble_info == predictions[0].ensemble_info for p in predictions) else INDEP_ENSEMBLE
-    parent = ArrayObsInfo("prediction_" + descriptor.series_id, ensemble_info=ensemble,
-                          sector_info=descriptor.sector_info, latex_str=descriptor.label)
+    parent = ObservableInfo("prediction_" + descriptor.series_id, ensemble_info=ensemble,
+                            sector_info=descriptor.sector_info, latex_str=descriptor.label)
     return SigmondData.from_samplings(cells, obs_info=parent, dim_names=(dim,), coords={dim:coordinates})

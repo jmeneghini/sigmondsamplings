@@ -143,7 +143,7 @@ def _default_offset(data: SigmondData) -> float:
 def _series_label(data, x):
     from ..labels import coordinate_label, correlator_label
     from ..correlators.observables import CorrelatorObsInfo
-    from ..metadata import AtObsInfo
+    from ..metadata import PointObsInfo
 
     if x == "time":
         data.ts.elements  # Validate explicit context even with an offset/label override.
@@ -158,7 +158,7 @@ def _series_label(data, x):
                 label = coordinate_label(label, "t")
             return slp.ensure_math(label)
         element = data.ts.elements.item()
-        if isinstance(infos[0], AtObsInfo):
+        if isinstance(infos[0], PointObsInfo):
             return slp.ensure_math(coordinate_label(element.latex_str, "t"))
         if isinstance(infos[0], CorrelatorObsInfo):
             return slp.ensure_math(correlator_label(element, rot_idx=infos[0].rot_idx))

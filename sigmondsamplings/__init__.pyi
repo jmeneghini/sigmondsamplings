@@ -448,12 +448,6 @@ from .rcparams import (
 )
 from .sampling import SigmondSampling as SigmondSampling
 from .sampling_array import (
-    ArrayElementObsInfo as ArrayElementObsInfo,
-)
-from .sampling_array import (
-    ArrayObsInfo as ArrayObsInfo,
-)
-from .sampling_array import (
     SigmondBinsArray as SigmondBinsArray,
 )
 from .sampling_array import (
@@ -512,7 +506,7 @@ from .utils import (
 __version__: str
 
 from .metadata import (
-    AtObsInfo as AtObsInfo,
+    PointObsInfo as PointObsInfo,
     EffectiveEnergyInfo as EffectiveEnergyInfo,
     CorrelatorSource as CorrelatorSource,
     RotationBinding as RotationBinding,

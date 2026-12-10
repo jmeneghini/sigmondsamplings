@@ -15,7 +15,9 @@ key:
   represented part; ``.at(t)`` gives a :class:`CorrelatorKey`.
 * :class:`VEVKey`, :class:`OverlapKey`, :class:`EffectiveEnergySeriesKey` and
   :class:`NamedSeriesKey` cover the other elements of the correlator path;
-  :class:`PointKey` binds one coordinate of any non-correlator family.
+  :class:`DerivedSeriesKey` and :class:`PredictionSeriesKey` name arithmetic and
+  prediction series; :class:`PointKey` binds one coordinate of any
+  non-correlator family, with the point's index, type and represented part.
 
 The native Sigmond record of a correlator or VEV key is :attr:`native`; the
 qualification lives only in Python and in SS metadata.
@@ -227,8 +229,50 @@ class NamedSeriesKey(ObservableKey):
     coordinates: tuple = ()
     sector: Any = None
 
-    def at(self, coord: str, value) -> PointKey:
-        return PointKey(self.ensemble, self, coord, value)
+    def at(self, coord: str, value, **context) -> PointKey:
+        return PointKey(self.ensemble, self, coord, value, **context)
+
+    @property
+    def sector_info(self):
+        from .info import SectorInfo
+
+        return self.sector if self.sector is not None else SectorInfo()
+
+
+@dataclass(frozen=True)
+class DerivedSeriesKey(ObservableKey):
+    """A family of arithmetic results along a coordinate.
+
+    ``operands`` are the canonical identities of the operands (constants
+    included), in order; time offset and extent are part of the prescription.
+    """
+
+    operation: str
+    operands: tuple[str, ...]
+    sector: Any = None
+    time_offset: float | None = 0.0
+    time_extent: int | None = None
+
+    def at(self, coord: str, value, **context) -> PointKey:
+        return PointKey(self.ensemble, self, coord, value, **context)
+
+    @property
+    def sector_info(self):
+        from .info import SectorInfo
+
+        return self.sector if self.sector is not None else SectorInfo()
+
+
+@dataclass(frozen=True)
+class PredictionSeriesKey(ObservableKey):
+    """A sampled prediction series: the producing run's series ID and its dimension."""
+
+    series_id: str
+    dim: str = "time"
+    sector: Any = None
+
+    def at(self, value, **context) -> PointKey:
+        return PointKey(self.ensemble, self, self.dim, value, **context)
 
     @property
     def sector_info(self):
@@ -258,8 +302,8 @@ class EffectiveEnergySeriesKey(ObservableKey):
         if self.source.ensemble != self.ensemble:
             raise ValueError("an effective energy and its source must share an ensemble")
 
-    def at(self, time) -> PointKey:
-        return PointKey(self.ensemble, self, "time", time)
+    def at(self, time, **context) -> PointKey:
+        return PointKey(self.ensemble, self, "time", time, **context)
 
     @property
     def sector_info(self):
@@ -268,20 +312,40 @@ class EffectiveEnergySeriesKey(ObservableKey):
 
 @dataclass(frozen=True)
 class PointKey(ObservableKey):
-    """One value of a non-correlator family at a typed coordinate."""
+    """One value of a non-correlator family at a typed coordinate.
+
+    ``index``, ``op_type`` and ``component`` are the point's own native-style
+    context (``component`` is the represented part).
+    """
 
     family: ObservableKey
     coord: str
     value: Any
+    index: int = 0
+    op_type: str = "n"
+    component: str = "re"
+    # ``8`` and ``8.0`` are different coordinates; equality would otherwise merge them.
+    value_type: str = dataclasses.field(default="", init=False, repr=False)
 
     def __post_init__(self):
+        from .metadata import _scalar
+
         super().__post_init__()
-        if not isinstance(self.family, (EffectiveEnergySeriesKey, NamedSeriesKey)):
+        if not isinstance(self.family, FAMILY_KEYS):
             raise TypeError("a point key needs a family key")
         if self.family.ensemble != self.ensemble:
             raise ValueError("a point key and its family must share an ensemble")
         if not isinstance(self.coord, str) or not self.coord:
             raise ValueError("coord must be a nonempty string")
+        if isinstance(self.family, PredictionSeriesKey) and self.coord != self.family.dim:
+            raise ValueError("Prediction coordinate contradicts its series dimension")
+        value = _scalar(self.value)
+        if value is None:
+            raise ValueError("a point's coordinate value must be specified")
+        object.__setattr__(self, "value", value)
+        object.__setattr__(self, "value_type", type(value).__name__)
+        object.__setattr__(self, "index", int(self.index))
+        _check_component(self.component)
 
     @property
     def time(self):
@@ -295,12 +359,23 @@ class PointKey(ObservableKey):
         return f"{type(self.family).__name__}[{self.coord}={self.value}]"
 
 
+FAMILY_KEYS = (EffectiveEnergySeriesKey, NamedSeriesKey, DerivedSeriesKey, PredictionSeriesKey)
+
+
 def correlator_series_key(ensemble, sink, source, hermitian, subtract_vev, component,
                           sink_rotation=None, source_rotation=None) -> CorrelatorSeriesKey:
     """A correlator series key from native parts and endpoint qualifications."""
     return CorrelatorSeriesKey(EnsembleKey.of(ensemble), OperatorKey(sink, sink_rotation),
                                OperatorKey(source, source_rotation), bool(hermitian),
                                bool(subtract_vev), component)
+
+
+def on_ensemble(key: ObservableKey, ensemble: EnsembleKey) -> ObservableKey:
+    """``key`` and every key nested in it moved to ``ensemble``."""
+    changes = {f.name: on_ensemble(getattr(key, f.name), ensemble)
+               for f in dataclasses.fields(key)
+               if isinstance(getattr(key, f.name), ObservableKey)}
+    return dataclasses.replace(key, ensemble=ensemble, **changes)
 
 
 def unqualified(key: ObservableKey) -> ObservableKey:

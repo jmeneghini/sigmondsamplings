@@ -12,7 +12,7 @@ from sigmondsamplings.fitting.result import FitResult
 from sigmondsamplings.info import EnsembleInfo, ObservableInfo, SamplingInfo, SectorInfo
 from sigmondsamplings.io.loader import SigmondLoader
 from sigmondsamplings.io.writer import SigmondWriter
-from sigmondsamplings.metadata import AtObsInfo, EnergyTarget
+from sigmondsamplings.metadata import PointObsInfo, EnergyTarget
 from sigmondsamplings.observable_collection import ObservableCollection
 from sigmondsamplings.predictions import _normalized_buffer, _prediction_descriptor, _wrap_predictions
 from sigmondsamplings.sampling import SigmondSampling
@@ -52,7 +52,7 @@ def test_model_series_uses_existing_evaluation_and_keeps_call_contract(x):
     np.testing.assert_array_equal(series.data,np.stack([p.data for p in predictions]))
     assert isinstance(series.ts.elements.item(),PredictionSeriesInfo)
     assert series.ts.elements.item().sector_info == SectorInfo()
-    assert all(isinstance(i,AtObsInfo) and not i.is_energy for i in series.infos)
+    assert all(isinstance(i,PointObsInfo) and not i.is_energy for i in series.infos)
     assert m.params[0].observable_info.name == "A"
     assert type(m(x)) is type(before)
 
@@ -199,13 +199,13 @@ def test_prediction_codec_rejects_unknown_versions_and_contradictions():
     base=ObservableInfo(cell.observable_info.name,ensemble_info=ENS)
     attrs["element"]["metadata_version"]=99
     with pytest.raises(ValueError,match="version"):
-        AtObsInfo.from_attrs(base,attrs)
+        PointObsInfo.from_attrs(base,attrs)
     attrs=cell.observable_info.to_attrs()
     attrs["element"]["series_id"]="0"*64
     with pytest.raises(ValueError,match="identity"):
-        AtObsInfo.from_attrs(base,attrs)
+        PointObsInfo.from_attrs(base,attrs)
     with pytest.raises(ValueError,match="dimension"):
-        AtObsInfo(cell.observable_info.element,"momentum",1)
+        PointObsInfo.of(cell.observable_info.element,"momentum",1)
 
 
 def test_shared_label_substitution_keeps_latex_braces_and_replaces_both_tokens():
@@ -268,6 +268,6 @@ def test_complex_prediction_cells_round_trip(tmp_path,lazy):
     series=SigmondModelFunc(lambda x,A:A*x,ObservableCollection([p])).series([1,2])
     path=tmp_path/"complex.hdf5"
     SigmondWriter(create_backups=False).write_hdf5(str(path),series.to_collection(),group="g")
-    restored=SigmondDataArray.from_collection(SigmondLoader(str(path),lazy=lazy).observables,shape_by=["time"])
+    restored=SigmondDataArray.from_collection(SigmondLoader(str(path),lazy=lazy).observables,shape_by=["time"]).sel(time=series.ts.times)
     assert restored.is_complex and restored.ts.elements.item()==series.ts.elements.item()
     np.testing.assert_array_equal(restored.data,series.data)

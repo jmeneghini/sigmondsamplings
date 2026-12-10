@@ -35,7 +35,7 @@ import xarray as xr
 
 from .bins import SigmondBins
 from .data import SigmondData, _copy_infos, _kind_cls
-from .info import INDEP_ENSEMBLE, EnsembleInfo, ObservableInfo, SamplingInfo, SectorInfo
+from .info import INDEP_ENSEMBLE, EnsembleInfo, ObservableInfo, SamplingInfo
 from .sampling import SigmondSampling
 
 SAMPLE_DIM = "sample"
@@ -49,108 +49,75 @@ SigmondBinsArray = SigmondBins
 
 
 # ---------------------------------------------------------------------------
-# ObservableInfo subclasses
+# Array and placeholder cell infos
 # ---------------------------------------------------------------------------
 
 
-def _default_element_name(parent: ArrayObsInfo, idx: tuple[int, ...]) -> str:
+def _default_element_name(parent: ObservableInfo, idx: tuple[int, ...]) -> str:
     return f"{parent.name}[{','.join(str(i) for i in idx)}]"
 
 
-class ArrayObsInfo(ObservableInfo):
-    """ObservableInfo describing an N-D array as a whole.
-
-    Shape and dims belong to the array itself, not to this info, so selections
-    and broadcasts can reuse it unchanged. ``name_fn`` derives the names of
-    placeholder cells; it is consulted at element-info construction time
-    (eager), so renaming the parent does not propagate to existing children.
-    """
-
-    def __init__(
-        self,
-        name: str,
-        name_fn: Callable[[ArrayObsInfo, tuple[int, ...]], str] | None = None,
-        index: int = 0,
-        op_type: str = "n",
-        re_im: str = "re",
-        ensemble_info: EnsembleInfo = INDEP_ENSEMBLE,
-        latex_str: str | None = None,
-        *,
-        sector_info: SectorInfo | None = None,
-        irrep: str | None = None,
-        psq: int | None = None,
-    ):
-        super().__init__(name, index, op_type, re_im, ensemble_info, latex_str,
-                         sector_info=sector_info, irrep=irrep, psq=psq)
-        self.name_fn = name_fn or _default_element_name
-
-    def __eq__(self, other):
-        return isinstance(other, ArrayObsInfo) and super().__eq__(other)
-
-    def __hash__(self):
-        return super().__hash__()
-
-    def __repr__(self):
-        return f"ArrayObsInfo(name='{self.name}', ensemble='{self.ensemble_info}')"
-
-
-class ArrayElementObsInfo(ObservableInfo):
-    """Placeholder ObservableInfo for one cell of an N-D array.
-
-    Eagerly constructed: ``name`` is materialized at build time using the
-    parent's ``name_fn``. Carries a back-pointer to the parent ArrayObsInfo
-    and its position in the array.
-    """
-
-    def __init__(
-        self,
-        parent: ArrayObsInfo,
-        array_index: tuple[int, ...],
-        op_type: str | None = None,
-        re_im: str | None = None,
-        ensemble_info: EnsembleInfo | None = None,
-        name: str | None = None,
-        latex_str: str | None = None,
-    ):
-        cell_name = name if name is not None else parent.name_fn(parent, array_index)
-        super().__init__(
-            name=cell_name,
-            index=0,
-            op_type=op_type if op_type is not None else parent.op_type,
-            re_im=re_im if re_im is not None else parent.re_im,
-            ensemble_info=ensemble_info if ensemble_info is not None else parent.ensemble_info,
-            latex_str=latex_str,
-            sector_info=parent.sector_info,
-        )
-        self.parent = parent
-        self.array_index = tuple(array_index)
-
-    def __repr__(self):
-        return (
-            f"ArrayElementObsInfo(name='{self.name}', index={self.array_index}, "
-            f"parent='{self.parent.name}')"
-        )
-
-
-def _coerce_array_obs_info(
-    obs_info: ArrayObsInfo | str,
-    ensemble_info: EnsembleInfo,
-    name_fn: Callable | None = None,
-) -> ArrayObsInfo:
-    """Accept either a string name or an existing ArrayObsInfo."""
-    if isinstance(obs_info, ArrayObsInfo):
-        if name_fn is not None:
-            obs_info.name_fn = name_fn
+def _coerce_array_obs_info(obs_info: ObservableInfo | str, ensemble_info: EnsembleInfo) -> ObservableInfo:
+    """The array's own info: the one given, or a plain info named ``obs_info``."""
+    if isinstance(obs_info, ObservableInfo):
         return obs_info
-    return ArrayObsInfo(name=obs_info, name_fn=name_fn, ensemble_info=ensemble_info)
+    return ObservableInfo(obs_info, ensemble_info=ensemble_info)
 
 
-def _default_element_infos(parent: ArrayObsInfo, shape: tuple[int, ...]) -> np.ndarray:
-    """A shape-``S`` object array of fresh ArrayElementObsInfo cells."""
-    out = np.empty(shape, dtype=object)
-    for idx in np.ndindex(*shape):
-        out[idx] = ArrayElementObsInfo(parent=parent, array_index=idx)
-    return out
+class _Placeholders:
+    """Infos for cells that were not given their own.
+
+    With a labeled ``time`` dim each cell is a point of the array's generic
+    series (one :class:`~.metadata.SeriesInfo` per non-time position, named by
+    that position's coords), so time-wise arithmetic and effective energies see
+    the same family as :func:`~.metadata.source_elements`. Otherwise a cell
+    gets a plain info named by ``name_fn`` (default ``name[i,j]``).
+    """
+
+    def __init__(self, parent: ObservableInfo, dims, coords, name_fn: Callable | None = None):
+        self.parent, self.dims = parent, tuple(dims)
+        self.coords = {d: np.asarray(v) for d, v in (coords or {}).items()}
+        self.name_fn = name_fn or _default_element_name
+        self._series: dict = {}
+        self._record = None
+        if "time" in self.dims and "time" in self.coords:
+            from .metadata import _json, _scalar, series_parent_record
+
+            try:
+                [_scalar(t) for t in self.coords["time"]]
+                self._record = _json(series_parent_record(parent))
+            except (TypeError, ValueError):
+                self._record = None
+
+    def __call__(self, idx: tuple[int, ...]) -> ObservableInfo:
+        parent = self.parent
+        if self._record is not None:
+            try:
+                return self._point(idx)
+            except (TypeError, ValueError):
+                pass
+        return ObservableInfo(self.name_fn(parent, idx), op_type=parent.op_type, re_im=parent.re_im,
+                              ensemble_info=parent.ensemble_info, sector_info=parent.sector_info)
+
+    def _point(self, idx):
+        from .metadata import PointObsInfo, SeriesInfo, _scalar
+
+        parent = self.parent
+        where = tuple((d, _scalar(self.coords[d][i]) if d in self.coords else i)
+                      for d, i in zip(self.dims, idx) if d != "time")
+        series = self._series.get(where)
+        if series is None:
+            series = self._series[where] = SeriesInfo(self._record, where, parent.sector_info,
+                                                      parent.latex_str)
+        time = self.coords["time"][idx[self.dims.index("time")]]
+        return PointObsInfo.of(series, "time", time, ensemble_info=parent.ensemble_info,
+                               op_type=parent.op_type, re_im=parent.re_im)
+
+    def array(self, shape: tuple[int, ...]) -> np.ndarray:
+        out = np.empty(shape, dtype=object)
+        for idx in np.ndindex(*shape):
+            out[idx] = self(idx)
+        return out
 
 
 def _promote_object_array(arr: np.ndarray) -> np.ndarray:
@@ -164,10 +131,10 @@ def _promote_object_array(arr: np.ndarray) -> np.ndarray:
     return arr
 
 
-def _mixed_obs_info(obs_infos: Sequence[ObservableInfo]) -> ArrayObsInfo:
+def _mixed_obs_info(obs_infos: Sequence[ObservableInfo]) -> ObservableInfo:
     first = obs_infos[0]
     same_ens = all(o.ensemble_info == first.ensemble_info for o in obs_infos)
-    return ArrayObsInfo(
+    return ObservableInfo(
         name="mixed_operation",
         ensemble_info=first.ensemble_info if same_ens else INDEP_ENSEMBLE,
     )
@@ -221,7 +188,7 @@ def _refs_of(obj: SigmondData) -> np.ndarray:
 def from_data(
     cls,
     data: np.ndarray | xr.DataArray,
-    obs_info: ArrayObsInfo | str,
+    obs_info: ObservableInfo | str,
     sampling_info: SamplingInfo | None,
     *,
     name_fn: Callable | None = None,
@@ -241,7 +208,8 @@ def from_data(
     ``infos`` optionally gives each cell its own ``ObservableInfo`` (an object
     array of shape ``S``), e.g. the exact primary key of a derived observable.
     The objects are used as given, never mutated; without ``infos`` the cells
-    get placeholder infos named by ``name_fn``.
+    get placeholder infos: points of the array's series along a labeled
+    ``time`` dim, otherwise plain infos named by ``name_fn``.
     """
     target = _resolve_cls(cls, sampling_info)
     if isinstance(data, xr.DataArray):
@@ -270,16 +238,10 @@ def from_data(
         info = info or ObservableInfo(obs_info, ensemble_info=ensemble_info)
         return target._from_parts(arr, info, sampling_info, is_complex)
 
-    array_info = _coerce_array_obs_info(obs_info, ensemble_info, name_fn)
-    return target._from_parts(
-        arr,
-        array_info,
-        sampling_info,
-        is_complex,
-        dims,
-        coords,
-        infos if infos is not None else _default_element_infos(array_info, arr.shape[:-1]),
-    )
+    array_info = _coerce_array_obs_info(obs_info, ensemble_info)
+    if infos is None:
+        infos = _Placeholders(array_info, dims, coords, name_fn).array(arr.shape[:-1])
+    return target._from_parts(arr, array_info, sampling_info, is_complex, dims, coords, infos)
 
 
 def _checked_infos(infos, shape: tuple[int, ...]) -> np.ndarray:
@@ -318,7 +280,7 @@ def from_samplings(
     cls,
     nested: Iterable,
     *,
-    obs_info: ArrayObsInfo | str = "array",
+    obs_info: ObservableInfo | str = "array",
     dim_names: Sequence[str] | None = None,
     coords: dict[str, Sequence] | None = None,
 ) -> SigmondData:
@@ -369,7 +331,7 @@ def from_collection(
     sort: Sequence[str] | None = None,
     sentinel: SigmondData | float | complex | None = None,
     missing: str = "fill",
-    obs_info: ArrayObsInfo | str = "array",
+    obs_info: ObservableInfo | str = "array",
 ) -> SigmondData:
     """Build from a 1-D iterable / ObservableCollection by pivoting attributes onto axes.
 
@@ -476,8 +438,10 @@ def from_collection(
         )
 
     array_info = _coerce_array_obs_info(obs_info, first.observable_info.ensemble_info)
+    holes = _Placeholders(array_info, shape_by, {a: coords_per_axis[i] for i, a in enumerate(shape_by)})
     for idx in zip(*np.nonzero(~filled)):
-        infos[idx] = ArrayElementObsInfo(parent=array_info, array_index=idx)
+        idx = tuple(int(i) for i in idx)
+        infos[idx] = holes(idx)
 
     return target._from_parts(
         buf,
@@ -685,7 +649,8 @@ def apply_matrix(
     (or ``conj(matrix)`` if ``conj``), of shape ``(len(dim), n_out)``. The
     result keeps ``dim``'s position under ``new_dim`` (default: the same name)
     with ``coords`` as its labels. The map is linear, so it is exact for bins
-    and for every resample of a sampling alike. Cells get placeholder infos.
+    and for every resample of a sampling alike. Cells get placeholder infos
+    (see :func:`from_data`).
     """
     axis = _axis(obj, dim)
     m = np.asarray(matrix)
@@ -712,8 +677,8 @@ def apply_matrix(
     if coords is not None:
         new_coords[new_dim] = list(coords)
     array_info = obj.observable_info
-    if not isinstance(array_info, ArrayObsInfo):
-        array_info = ArrayObsInfo(array_info.name, ensemble_info=array_info.ensemble_info)
+    if type(array_info) is not ObservableInfo:
+        array_info = ObservableInfo(array_info.name, ensemble_info=array_info.ensemble_info)
     return _kind_cls(obj.sampling_info)._from_parts(
         data,
         array_info,
@@ -721,7 +686,7 @@ def apply_matrix(
         is_complex,
         dims,
         new_coords,
-        _default_element_infos(array_info, data.shape[:-1]),
+        _Placeholders(array_info, dims, new_coords).array(data.shape[:-1]),
     )
 
 
@@ -759,19 +724,7 @@ def array_ufunc(self: SigmondData, ufunc: np.ufunc, inputs, operands) -> Sigmond
     coords = {d: result.indexes[d].values for d in dims if d in result.indexes}
 
     from .arithmetic import arithmetic_info
-    from .metadata import AtObsInfo, source_elements
-    # Built-in placeholder cells have no scalar time annotation. The named
-    # array coordinates establish their series context for time-wise arithmetic.
-    generic_sources = {}
-    for arg in operands:
-        if "time" in arg.dims and "time" in arg.coords and all(
-                isinstance(info, ArrayElementObsInfo) for info in arg.infos.flat):
-            try:
-                generic_sources[id(arg)] = source_elements(arg)
-            except ValueError:
-                # Empty or mixed-parent series have no common time source.
-                # Arithmetic still describes their individual cells.
-                pass
+
     obs_info = arithmetic_info(ufunc.__name__, [arg.observable_info if isinstance(arg, SigmondData)
                                                else arg for arg in inputs])
     infos = np.empty(shape, dtype=object)
@@ -780,14 +733,7 @@ def array_ufunc(self: SigmondData, ufunc: np.ufunc, inputs, operands) -> Sigmond
         for arg in inputs:
             if isinstance(arg, SigmondData):
                 cell_index = tuple(index[dims.index(dim)] for dim in arg.dims)
-                info = arg.infos[cell_index]
-                if id(arg) in generic_sources:
-                    source_index = tuple(cell_index[i] for i, dim in enumerate(arg.dims) if dim != "time")
-                    time = arg.coords["time"][cell_index[arg.dims.index("time")]]
-                    info = AtObsInfo(generic_sources[id(arg)][source_index], "time", time,
-                                     ensemble_info=info.ensemble_info, index=info.index,
-                                     op_type=info.op_type, re_im=info.re_im)
-                cell_inputs.append(info)
+                cell_inputs.append(arg.infos[cell_index])
             else:
                 cell_inputs.append(arg)
         infos[index] = arithmetic_info(ufunc.__name__, cell_inputs)
@@ -835,7 +781,7 @@ def _joined(arrays: Sequence[SigmondData], x: xr.DataArray, infos: np.ndarray,
         obs_info = array_infos[0]
     elif not any(a.ndim for a in arrays):
         # stacking single observables keeps their infos under a fresh array info
-        obs_info = ArrayObsInfo("array", ensemble_info=_mixed_obs_info(array_infos).ensemble_info)
+        obs_info = ObservableInfo("array", ensemble_info=_mixed_obs_info(array_infos).ensemble_info)
     else:
         obs_info = _mixed_obs_info(array_infos)
     dims = tuple(x.dims[:-1])

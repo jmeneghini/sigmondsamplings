@@ -206,8 +206,8 @@ predictions.ts.at(1.5)
 theory = fit_result.theory_series()  # wraps stored predictions; no reevaluation
 ```
 
-Each prediction carries an immutable `PredictionSeriesInfo` through its
-`AtObsInfo` cell. The series ID distinguishes prediction sets using coordinates,
+Each prediction cell is a `PointObsInfo` whose key is a point of the prediction
+series' family, with the immutable `PredictionSeriesInfo` attached. The series ID distinguishes prediction sets using coordinates,
 normalized sample values and identity fields. Labels remain outside identity.
 Coordinates retain fractional values for selection and plotting; effective
 energies still require integer times. Optional `sector_info` and `target` provide

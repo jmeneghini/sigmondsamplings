@@ -1,8 +1,9 @@
 """Step 3 of the observable key design: typed correlator-path keys and pivot IDs.
 
 Covers operator qualification, correlator/VEV/overlap/effective-energy keys,
-pivot IDs derived from input refs, and qualifications through import, matrix
-assembly, rotation, selection and export.
+pivot IDs derived from input refs, qualifications and estimate refs through
+import, matrix assembly, rotation, selection and export, and point infos
+(``PointObsInfo``) replacing the at-coordinate and array infos.
 """
 
 from __future__ import annotations
@@ -14,21 +15,31 @@ from pivot_data import spectrum
 from sigmondsamplings.correlators import CorrelatorIndex, SinglePivot
 from sigmondsamplings.correlators.effective import effective_energy
 from sigmondsamplings.correlators.matrix import CorrelatorMatrix
-from sigmondsamplings.identity import EnsembleKey
-from sigmondsamplings.info import EnsembleInfo, ObservableInfo
+from sigmondsamplings.data import SigmondData
+from sigmondsamplings.identity import EnsembleKey, SnapshotEditWarning
+from sigmondsamplings.info import EnsembleInfo, ObservableInfo, SamplingInfo
 from sigmondsamplings.io.loader import SigmondLoader
 from sigmondsamplings.io.writer import SigmondWriter
 from sigmondsamplings.keys import (
     CorrelatorKey,
     CorrelatorSeriesKey,
+    DerivedSeriesKey,
     EffectiveEnergySeriesKey,
+    NamedSeriesKey,
     OperatorKey,
     OverlapKey,
     PointKey,
     VEVKey,
     unqualified,
 )
-from sigmondsamplings.metadata import RotationBinding
+from sigmondsamplings.metadata import (
+    EffectiveEnergyInfo,
+    PointObsInfo,
+    RotationBinding,
+    SeriesInfo,
+    ensemble_record,
+    generated_name,
+)
 from sigmondsamplings.observable_collection import ObservableCollection
 from sigmondsamplings.sampling import SigmondSampling
 
@@ -251,3 +262,75 @@ def test_a_matrix_rejects_mixed_qualifications_of_one_operator():
         CorrelatorMatrix(matrix.info, matrix.values._with_replaced_infos(infos))
     with pytest.raises(ValueError, match="outside the basis"):
         CorrelatorMatrix(matrix.info, matrix.values, bindings={"nope": None})
+
+
+# -- point infos ----------------------------------------------------------------
+
+ENSEMBLE = EnsembleInfo("point_test", 12, spatial_extent=8, temporal_extent=16)
+
+
+def legacy_at_record(element, coord, value, ensemble):
+    """The storage name and attrs the version-1 ``AtObsInfo`` wrote."""
+    record = dict(obs_kind="at", metadata_version=1, coord=coord, value=value,
+                  element=element.to_record(),
+                  context=dict(index=0, op_type="n", re_im="re", ensemble=ensemble_record(ensemble)))
+    prefix = "EffEn" if isinstance(element, EffectiveEnergyInfo) else "At"
+    attrs = dict(obs_kind="at", metadata_version=1, coord=coord, value=value,
+                 element=element.to_record(), identity_record=record)
+    return generated_name(prefix, record), attrs
+
+
+def test_version_1_at_records_load_as_point_infos():
+    element = EffectiveEnergyInfo(SeriesInfo('{"name": "C"}', (("op", "a"),)))
+    name, attrs = legacy_at_record(element, "time", 3, ENSEMBLE)
+    info = PointObsInfo.from_attrs(ObservableInfo(name, ensemble_info=ENSEMBLE), attrs)
+    assert info == PointObsInfo.of(element, "time", 3, ensemble_info=ENSEMBLE)
+    assert isinstance(info.key, PointKey) and info.key.family == element.series_key(ENSEMBLE)
+    assert info.name != name  # re-export writes the point key's generated name
+
+    tampered = dict(attrs, value=4)
+    with pytest.raises(ValueError, match="identity record"):
+        PointObsInfo.from_attrs(ObservableInfo(name, ensemble_info=ENSEMBLE), tampered)
+    with pytest.raises(ValueError, match="storage name"):
+        PointObsInfo.from_attrs(ObservableInfo("At_ID" + "0" * 32, ensemble_info=ENSEMBLE), attrs)
+
+
+def test_point_keys_follow_component_and_ensemble_edits():
+    info = PointObsInfo.of(SeriesInfo('{}'), "time", 2, ensemble_info=ENSEMBLE)
+    copy = info.copy()
+    with pytest.warns(SnapshotEditWarning, match="re_im"):
+        copy.re_im = "im"
+    assert copy.key.component == "im" and info.key.component == "re" and copy.name != info.name
+    rebinned = EnsembleInfo(ENSEMBLE.name, 12, 8, 16, num_bins=6)
+    copy = info.copy()
+    copy.ensemble_info = rebinned
+    assert copy.key == info.key  # the same ensemble ID: binning is sample context
+    other = info.copy()
+    with pytest.warns(SnapshotEditWarning, match="another ensemble"):
+        other.ensemble_info = EnsembleInfo("other", 12)
+    assert other.key.ensemble == EnsembleKey.of("other")
+    assert other.key.family.ensemble == EnsembleKey.of("other")
+
+
+def test_arrays_use_plain_infos_and_time_cells_are_series_points():
+    plan = SamplingInfo.jackknife_for(ENSEMBLE)
+    times = np.arange(4)
+    data = SigmondData.from_data(np.ones((2, 4, 13)), "C", plan, dim_names=("op", "time"),
+                                 coords={"op": ["a", "b"], "time": times}, ensemble_info=ENSEMBLE)
+    assert type(data.observable_info) is ObservableInfo
+    cell = data.infos[1, 2]
+    assert isinstance(cell, PointObsInfo) and cell.time == 2
+    assert isinstance(cell.key.family, NamedSeriesKey)
+    assert cell.key.family.coordinates == (("op", "b"),)
+    assert data.infos[1, 0].key.family == cell.key.family
+
+    # Time-wise arithmetic gives one derived family per series, a point per time.
+    product = data * data
+    family = product.infos[1, 0].key.family
+    assert isinstance(family, DerivedSeriesKey)
+    assert all(product.infos[1, t].key.family == family for t in range(4))
+    assert product.infos[0, 0].key.family != family
+
+    flat = SigmondData.from_data(np.ones((2, 13)), "V", plan, dim_names=("op",),
+                                 ensemble_info=ENSEMBLE)
+    assert type(flat.infos[1]) is ObservableInfo and flat.infos[1].name == "V[1]"

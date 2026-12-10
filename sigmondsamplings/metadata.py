@@ -384,39 +384,166 @@ def element_from_record(record):
     raise ValueError(f"Unsupported element metadata kind: {kind!r}")
 
 
-@register_obs_kind("at")
-class AtObsInfo(ObservableInfo):
-    """One value of an immutable element at a typed coordinate."""
-    def __init__(self, element, coord, value, *, ensemble_info=INDEP_ENSEMBLE,
-                 index=0, op_type="n", re_im="re", latex_str=None):
-        from .arithmetic import DerivedElement
-        from .predictions import PredictionSeriesInfo
-        if not isinstance(element, (EffectiveEnergyInfo, SeriesInfo, DerivedElement, PredictionSeriesInfo)):
-            raise TypeError("AtObsInfo needs a registered immutable element")
-        if isinstance(element, PredictionSeriesInfo) and element.dim != coord:
-            raise ValueError("Prediction coordinate contradicts its series dimension")
+def _prefix(family):
+    from .keys import EffectiveEnergySeriesKey
+
+    return "EffEn" if isinstance(family, EffectiveEnergySeriesKey) else "At"
+
+
+def _labeled_element(element, attrs):
+    """``element`` with the presentation labels stored beside its record."""
+    from dataclasses import replace
+
+    from .arithmetic import DerivedElement
+    from .predictions import PredictionSeriesInfo
+
+    if isinstance(element, DerivedElement):
+        return replace(element, labels=tuple(attrs.get("element_operand_labels", ())))
+    if isinstance(element, PredictionSeriesInfo):
+        return replace(element, label=attrs.get("prediction_label"),
+                       coordinate_label=attrs.get("prediction_coordinate_label"))
+    if isinstance(element, SeriesInfo) and attrs.get("element_label") is not None:
+        return replace(element, label=attrs["element_label"])
+    if (isinstance(element, EffectiveEnergyInfo) and isinstance(element.source, SeriesInfo)
+            and attrs.get("source_label") is not None):
+        return replace(element, source=replace(element.source, label=attrs["source_label"]))
+    return element
+
+
+def _element_labels(element):
+    from .arithmetic import DerivedElement
+    from .predictions import PredictionSeriesInfo
+
+    attrs = {}
+    if isinstance(element, DerivedElement):
+        attrs["element_operand_labels"] = list(element.labels)
+    if isinstance(element, PredictionSeriesInfo):
+        if element.label is not None:
+            attrs["prediction_label"] = element.label
+        if element.coordinate_label is not None:
+            attrs["prediction_coordinate_label"] = element.coordinate_label
+    if isinstance(element, SeriesInfo) and element.label is not None:
+        attrs["element_label"] = element.label
+    if (isinstance(element, EffectiveEnergyInfo) and isinstance(element.source, SeriesInfo)
+            and element.source.label is not None):
+        attrs["source_label"] = element.source.label
+    return attrs
+
+
+def _family_elements():
+    from .arithmetic import DerivedElement
+    from .predictions import PredictionSeriesInfo
+
+    return (EffectiveEnergyInfo, SeriesInfo, DerivedElement, PredictionSeriesInfo)
+
+
+@register_obs_kind("point", "at")
+class PointObsInfo(ObservableInfo):
+    """One point of a family, identified by its :class:`~.keys.PointKey`.
+
+    The key comes from the family's ``.at()``: the family key (an effective
+    energy, a generic or derived series, or a prediction series), the bound
+    coordinate and value, and the point's index, type and represented part.
+    The family's descriptor (``element``) rides along as an analysis
+    association: it holds what is not identity, such as an effective energy's
+    known target and the presentation labels. It must name the key's family.
+
+    ``PointObsInfo.of(element, coord, value, ...)`` builds both from a
+    descriptor. Records written as obs kind ``"at"`` (metadata version 1) still
+    load; they are verified against their stored identity record and storage
+    name, and get the point key's generated name.
+    """
+
+    def __init__(self, key, *, element, ensemble_info=INDEP_ENSEMBLE, latex_str=None):
+        from .identity import EnsembleKey
+        from .keys import PointKey
+
+        if not isinstance(key, PointKey):
+            raise TypeError("a PointObsInfo needs a PointKey")
+        if not isinstance(element, _family_elements()):
+            raise TypeError("a PointObsInfo needs a registered immutable element")
+        if EnsembleKey.of(ensemble_info) != key.ensemble:
+            raise ValueError("the sample context's ensemble differs from the key's")
+        if element.series_key(ensemble_info) != key.family:
+            raise ValueError("the element does not name the key's family")
+        self.__dict__.update(_key=key, _element=element, _ensemble_info=ensemble_info,
+                             _latex_str=latex_str)
+
+    @classmethod
+    def of(cls, element, coord, value, *, ensemble_info=INDEP_ENSEMBLE, index=0, op_type="n",
+           re_im="re", latex_str=None):
+        """The point of ``element``'s family at ``coord=value``."""
+        if not isinstance(element, _family_elements()):
+            raise TypeError("a PointObsInfo needs a registered immutable element")
         if not isinstance(coord, str) or not coord:
             raise ValueError("coord must be a nonempty string")
-        self._element, self._coord, self._value = element, coord, _scalar(value)
-        if self._value is None:
-            raise ValueError("at-coordinate values must be specified")
-        super().__init__("", index, op_type, re_im, ensemble_info, latex_str)
-        del self._sector_info
-        self.name = generated_name("EffEn" if isinstance(element, EffectiveEnergyInfo) else "At", self.identity_record)
+        from .keys import PointKey
+
+        family = element.series_key(ensemble_info)
+        key = PointKey(family.ensemble, family, coord, value, index, op_type, re_im)
+        return cls(key, element=element, ensemble_info=ensemble_info, latex_str=latex_str)
+
+    # -- identity --------------------------------------------------------------
+
+    @property
+    def key(self):
+        return self._key
+
+    def _rekey(self, **changes):
+        from dataclasses import replace
+
+        self.__dict__["_key"] = replace(self._key, **changes)
 
     @property
     def name(self):
-        canonical = identity_json(self.identity_record)
-        cached = getattr(self, "_name_cache", None)
-        if cached is None or cached[0] != canonical:
-            prefix = "EffEn" if isinstance(self.element, EffectiveEnergyInfo) else "At"
-            self._name_cache = (canonical, generated_name(prefix, self.identity_record))
-        return self._name_cache[1]
+        from .identity import canonical
+
+        return generated_name(_prefix(self._key.family), canonical(self._key))
 
     @name.setter
     def name(self, value):
         if value != "" and value != self.name:
-            raise ValueError("AtObsInfo names are generated from their identity records")
+            raise ValueError("point names are generated from their keys")
+
+    @property
+    def index(self):
+        return self._key.index
+
+    @index.setter
+    def index(self, value):
+        self._rekey(index=int(value))
+
+    @property
+    def op_type(self):
+        return self._key.op_type
+
+    @op_type.setter
+    def op_type(self, value):
+        self._rekey(op_type=value)
+
+    @property
+    def re_im(self):
+        return self._key.component
+
+    @re_im.setter
+    def re_im(self, value):
+        self._rekey(component=value)
+
+    @property
+    def ensemble_info(self):
+        return self._ensemble_info
+
+    @ensemble_info.setter
+    def ensemble_info(self, value):
+        from .identity import EnsembleKey
+        from .keys import on_ensemble
+
+        self.__dict__["_ensemble_info"] = value
+        ensemble = EnsembleKey.of(value)
+        if ensemble != self._key.ensemble:
+            self.__dict__["_key"] = on_ensemble(self._key, ensemble)
+
+    # -- family and coordinate -------------------------------------------------
 
     @property
     def element(self):
@@ -424,29 +551,23 @@ class AtObsInfo(ObservableInfo):
 
     @property
     def coord(self):
-        return self._coord
+        return self._key.coord
 
     @property
     def value(self):
-        return self._value
+        return self._key.value
 
     @property
     def time(self):
-        return self.value if self.coord == "time" else None
+        return self._key.time
 
     @property
     def sector_info(self):
-        return self.element.sector_info
+        return self._element.sector_info
 
     @property
     def rot_idx(self):
-        return self.element.rot_idx
-
-    @property
-    def identity_record(self):
-        return dict(obs_kind="at", metadata_version=VERSION, coord=self.coord, value=self.value,
-                    element=self.element.to_record(), context=dict(index=self.index, op_type=self.op_type,
-                    re_im=self.re_im, ensemble=ensemble_record(self.ensemble_info)))
+        return self._element.rot_idx
 
     @property
     def latex_str(self):
@@ -454,94 +575,84 @@ class AtObsInfo(ObservableInfo):
             return self._latex_str
         from .labels import coordinate_label
 
-        return coordinate_label(self.element.latex_str, self.value)
+        return coordinate_label(self._element.latex_str, self.value)
 
     @latex_str.setter
     def latex_str(self, value):
-        self._latex_str = value
-
-    @property
-    def key(self):
-        """A family's point key (``element.series_key(...).at(coord, value)``).
-
-        Elements without a typed family yet (derived and prediction series) keep
-        the generic ``InfoKey`` adapter.
-        """
-        series_key = getattr(self.element, "series_key", None)
-        if series_key is None:
-            return super().key
-        from .keys import PointKey
-
-        family = series_key(self.ensemble_info)
-        return PointKey(family.ensemble, family, self.coord, self.value)
-
-    def _key_fields(self):
-        return (identity_json(_ensemble_free(self.identity_record, self.ensemble_info)),)
+        self.__dict__["_latex_str"] = value
 
     def __eq__(self, other):
-        return isinstance(other, AtObsInfo) and identity_json(self.identity_record) == identity_json(other.identity_record)
+        return (isinstance(other, PointObsInfo) and self._key == other._key
+                and self._ensemble_info == other._ensemble_info)
 
     def __hash__(self):
-        return hash(identity_json(self.identity_record))
+        return hash(self._key)
+
+    def __repr__(self):
+        return f"PointObsInfo({self._key})"
+
+    # -- persistence -----------------------------------------------------------
 
     def to_attrs(self):
-        attrs = dict(obs_kind=self.obs_kind, metadata_version=VERSION, coord=self.coord, value=self.value,
-                     element=self.element.to_record(), identity_record=self.identity_record)
+        from .identity import digest
+
+        attrs = dict(obs_kind=self.obs_kind, metadata_version=VERSION, coord=self.coord,
+                     value=self.value, element=self._element.to_record(), point_key=digest(self._key))
         if self._latex_str is not None:
             attrs["latex_str"] = self._latex_str
-        from .arithmetic import DerivedElement
-        if isinstance(self.element, DerivedElement):
-            attrs["element_operand_labels"] = list(self.element.labels)
-        from .predictions import PredictionSeriesInfo
-        if isinstance(self.element, PredictionSeriesInfo):
-            if self.element.label is not None:
-                attrs["prediction_label"] = self.element.label
-            if self.element.coordinate_label is not None:
-                attrs["prediction_coordinate_label"] = self.element.coordinate_label
-        if isinstance(self.element, SeriesInfo) and self.element.label is not None:
-            attrs["element_label"] = self.element.label
-        if (isinstance(self.element, EffectiveEnergyInfo) and isinstance(self.element.source, SeriesInfo)
-                and self.element.source.label is not None):
-            attrs["source_label"] = self.element.source.label
+        attrs.update(_element_labels(self._element))
         return attrs
 
     def public_attributes(self):
-        return dict(super().public_attributes(), coord=self.coord, value=self.value, time=self.time)
+        return dict(super().public_attributes(), op_type=self.op_type, re_im=self.re_im,
+                    ensemble_info=self.ensemble_info, coord=self.coord, value=self.value,
+                    time=self.time)
 
     @classmethod
     def from_attrs(cls, base, attrs):
+        from .identity import digest
+
+        legacy = attrs.get("obs_kind") == "at"
         _version(attrs, required=True)
-        element = element_from_record(attrs["element"])
-        from .arithmetic import DerivedElement
-        if isinstance(element, DerivedElement):
-            from dataclasses import replace
-            element = replace(element, labels=tuple(attrs.get("element_operand_labels", ())))
-        from .predictions import PredictionSeriesInfo
-        if isinstance(element, PredictionSeriesInfo):
-            from dataclasses import replace
-            element = replace(element, label=attrs.get("prediction_label"),
-                              coordinate_label=attrs.get("prediction_coordinate_label"))
-        if isinstance(element, SeriesInfo) and attrs.get("element_label") is not None:
-            from dataclasses import replace
-            element = replace(element, label=attrs["element_label"])
-        if (isinstance(element, EffectiveEnergyInfo) and isinstance(element.source, SeriesInfo)
-                and attrs.get("source_label") is not None):
-            from dataclasses import replace
-            element = replace(element, source=replace(element.source, label=attrs["source_label"]))
-        result = cls(element, attrs["coord"], attrs["value"], ensemble_info=base.ensemble_info,
-                     index=base.index, op_type=base.op_type, re_im=base.re_im, latex_str=attrs.get("latex_str"))
-        if "identity_record" in attrs and identity_json(attrs["identity_record"]) != identity_json(result.identity_record):
-            raise ValueError("At metadata identity record contradicts its fields or ensemble context")
+        element = _labeled_element(element_from_record(attrs["element"]), attrs)
+        result = cls.of(element, attrs["coord"], attrs["value"], ensemble_info=base.ensemble_info,
+                        index=base.index, op_type=base.op_type, re_im=base.re_im,
+                        latex_str=attrs.get("latex_str"))
+        if legacy:
+            record = dict(obs_kind="at", metadata_version=VERSION, coord=result.coord,
+                          value=result.value, element=element.to_record(),
+                          context=dict(index=base.index, op_type=base.op_type, re_im=base.re_im,
+                                       ensemble=ensemble_record(base.ensemble_info)))
+            if "identity_record" in attrs and identity_json(attrs["identity_record"]) != identity_json(record):
+                raise ValueError("At metadata identity record contradicts its fields or ensemble context")
+            if generated_name(_prefix(result.key.family), record) != base.name:
+                raise ValueError("Generated at-coordinate storage name contradicts its identity record")
+            return result
+        if attrs.get("point_key") != digest(result.key):
+            raise ValueError("Point metadata identity (key) contradicts its fields or ensemble")
         if result.name != base.name:
-            raise ValueError("Generated at-coordinate storage name contradicts its identity record")
+            raise ValueError("Point storage name contradicts its identity key")
         return result
 
 
+def series_parent_record(info):
+    """The identity record of the array or observable a generic series comes from.
+
+    Like :func:`observable_record` but naming the ensemble by its ID, so a
+    rebinned copy names the same series.
+    """
+    return dict(observable_record(info), ensemble=info.ensemble_info.name)
+
+
 def source_elements(data):
-    """Validate source metadata along time and return one snapshot per other position."""
+    """Validate source metadata along time and return one snapshot per other position.
+
+    A point of a generic series (a placeholder cell of a user array) has that
+    series as its source; a point of any other family is wrapped as a series of
+    its element over the non-time coordinates.
+    """
     import numpy as np
     from .correlators.observables import CorrelatorObsInfo
-    from .sampling_array import ArrayElementObsInfo
 
     axis = data.dims.index("time")
     dims = tuple(dim for dim in data.dims if dim != "time")
@@ -556,7 +667,7 @@ def source_elements(data):
         established = None
         context = None
         for t, info in enumerate(infos[idx]):
-            if isinstance(info, AtObsInfo) and info.coord != "time":
+            if isinstance(info, PointObsInfo) and info.coord != "time":
                 raise ValueError("at-coordinate metadata does not describe the time axis")
             cell_context = identity_json(dict(index=info.index, op_type=info.op_type, re_im=info.re_im,
                                              ensemble=ensemble_record(info.ensemble_info)))
@@ -565,10 +676,11 @@ def source_elements(data):
                     raise ValueError(f"cannot establish source from opaque correlator key: {info.key_error}")
                 source = CorrelatorSource(info.element, info.hermitian, info.subtract_vev, info.re_im,
                                           info.sink_rotation, info.source_rotation)
+            elif isinstance(info, PointObsInfo) and isinstance(info.element, SeriesInfo):
+                source = info.element
             else:
-                parent = info.parent if isinstance(info, ArrayElementObsInfo) else info
-                record = info.element.to_record() if isinstance(info, AtObsInfo) else observable_record(parent)
-                source = SeriesInfo(_json(record), coords, info.sector_info, parent.latex_str)
+                record = info.element.to_record() if isinstance(info, PointObsInfo) else observable_record(info)
+                source = SeriesInfo(_json(record), coords, info.sector_info, info.latex_str)
             if hasattr(info, "time") and info.time is not None and info.time != data.coords["time"][t]:
                 raise ValueError("cell time metadata disagrees with time coordinates")
             if established is None:

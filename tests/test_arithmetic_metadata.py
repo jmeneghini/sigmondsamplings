@@ -11,7 +11,7 @@ from sigmondsamplings.energy_levels import EnergyObsInfo, SHEnergyObsInfo
 from sigmondsamplings.info import EnsembleInfo, ObservableInfo, SamplingInfo, SectorInfo
 from sigmondsamplings.io.loader import SigmondLoader
 from sigmondsamplings.io.writer import SigmondWriter
-from sigmondsamplings.metadata import AtObsInfo, SeriesInfo
+from sigmondsamplings.metadata import PointObsInfo, SeriesInfo
 from sigmondsamplings.observable_collection import ObservableCollection
 from sigmondsamplings.sampling import SigmondSampling
 from sigmondsamplings.sampling_array import SigmondDataArray
@@ -98,7 +98,7 @@ def test_broadcast_and_transposed_arrays_match_corresponding_scalar_operations()
 
 def time_series():
     element = SeriesInfo('{"source":"C"}', sector_info=SECTOR, label="C({VAR})")
-    cells = [sampling(AtObsInfo(element, "time", t, ensemble_info=ENS)) for t in (2,4,3)]
+    cells = [sampling(PointObsInfo.of(element, "time", t, ensemble_info=ENS)) for t in (2,4,3)]
     return SigmondDataArray.from_collection(cells, shape_by=["time"])
 
 
@@ -110,7 +110,7 @@ def test_time_aligned_arithmetic_builds_derived_elements_and_at_cells(operation)
     assert result.ts.elements.item().rot_idx is None
     for t in source.coords["time"]:
         cell = result.ts.at(t)
-        assert isinstance(cell.observable_info, AtObsInfo) and cell.observable_info.time == t
+        assert isinstance(cell.observable_info, PointObsInfo) and cell.observable_info.time == t
         assert cell.observable_info == operation(source.ts.at(t)).observable_info
         assert cell.observable_info.sector_info == SECTOR
     window = result.ts.window(2,3)
@@ -222,7 +222,7 @@ def test_generic_numeric_time_arrays_create_durable_timewise_derivations():
     array = SigmondDataArray.from_data(np.arange(18).reshape(3,2,3)+1, "C", BOOT,
                 ensemble_info=ENS, dim_names=["time","operator"], coords={"time":[2,4,3], "operator":[0,1]})
     result = array + 1j*array
-    assert all(isinstance(info, AtObsInfo) for info in result.infos.flat)
+    assert all(isinstance(info, PointObsInfo) for info in result.infos.flat)
     assert result.ts.elements.shape == (2,)
     assert result.component("imag").ts.elements.shape == (2,)
     assert result.ts.at(4).isel(operator=1).observable_info.time == 4
@@ -249,8 +249,8 @@ def test_differing_source_time_offsets_reject_a_common_derived_offset():
     source = SeriesInfo('{"C":1}', sector_info=SECTOR)
     a,b = [],[]
     for t in (2,3):
-        a.append(sampling(AtObsInfo(source,"time",t,ensemble_info=ENS)))
-        b.append(sampling(AtObsInfo(EffectiveEnergyInfo(source,"forward",1,32,False),"time",t,ensemble_info=ENS)))
+        a.append(sampling(PointObsInfo.of(source,"time",t,ensemble_info=ENS)))
+        b.append(sampling(PointObsInfo.of(EffectiveEnergyInfo(source,"forward",1,32,False),"time",t,ensemble_info=ENS)))
     left = SigmondDataArray.from_collection(a,shape_by=["time"])
     right = SigmondDataArray.from_collection(b,shape_by=["time"])
     result = left+right

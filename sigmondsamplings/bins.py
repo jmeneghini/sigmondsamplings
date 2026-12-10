@@ -237,10 +237,10 @@ class SigmondBins(SigmondData):
 
     def _resampled(self, buf: np.ndarray, sampling_info: SamplingInfo, suffix: str):
         from .arithmetic import DerivedObsInfo, arithmetic_info
-        from .metadata import AtObsInfo
+        from .metadata import PointObsInfo
 
         def result_info(info):
-            if isinstance(info, (DerivedObsInfo, AtObsInfo)):
+            if isinstance(info, (DerivedObsInfo, PointObsInfo)):
                 return arithmetic_info("resample" + suffix, [info]) if suffix else info.copy()
             result = info.copy()
             if suffix:
@@ -249,7 +249,7 @@ class SigmondBins(SigmondData):
 
         if self.ndim == 0:
             info = self.observable_info
-            if isinstance(info, (DerivedObsInfo, AtObsInfo)):
+            if isinstance(info, (DerivedObsInfo, PointObsInfo)):
                 return SigmondSampling(buf, result_info(info), sampling_info, is_complex=self.is_complex)
             obs_info = ObservableInfo(
                 name=f"{info.name}{suffix}",

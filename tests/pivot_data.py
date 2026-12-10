@@ -4,8 +4,7 @@ import numpy as np
 from sigmondsamplings.correlators import CorrelatorMatrix, CorrelatorMatrixInfo, GenIrrepOperator
 from sigmondsamplings.correlators.matrix import _matrix_infos, _vev_infos
 from sigmondsamplings.data import SigmondData
-from sigmondsamplings.info import EnsembleInfo, SamplingInfo
-from sigmondsamplings.sampling_array import ArrayObsInfo
+from sigmondsamplings.info import EnsembleInfo, ObservableInfo, SamplingInfo
 
 
 def spectrum(*, complex_values=False, bins=False, connected=False, vevs=False, noise=0,
@@ -37,13 +36,13 @@ def spectrum(*, complex_values=False, bins=False, connected=False, vevs=False, n
         data = data + v[None, :, None, :] * v[None, None, :, :].conj()
     info = CorrelatorMatrixInfo(ops, True, connected)
     coords = {'time': times, 'sink': list(info.coordinates), 'source': list(info.coordinates)}
-    values = SigmondData.from_data(data, ArrayObsInfo('spectrum', ensemble_info=ens), plan,
+    values = SigmondData.from_data(data, ObservableInfo('spectrum', ensemble_info=ens), plan,
                                   dim_names=('time', 'sink', 'source'), coords=coords,
                                   is_complex=complex_values,
                                   infos=_matrix_infos(ops, times, True, connected, ens))
     vev_data = None
     if vevs:
-        vev_data = SigmondData.from_data(v, ArrayObsInfo('vevs', ensemble_info=ens), plan,
+        vev_data = SigmondData.from_data(v, ObservableInfo('vevs', ensemble_info=ens), plan,
                                        dim_names=('operator',), coords={'operator': list(info.coordinates)},
                                        is_complex=complex_values, infos=_vev_infos(ops, ens))
     return CorrelatorMatrix(info, values, vev_data), energies

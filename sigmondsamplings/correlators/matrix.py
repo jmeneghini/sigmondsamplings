@@ -45,9 +45,8 @@ import xarray as xr
 from ..bins import _block_resample
 from ..data import SigmondData, _kind_cls
 from ..identity import EstimateRef, buffer_digest, derived_ref
-from ..info import EnsembleInfo, SamplingInfo
+from ..info import EnsembleInfo, ObservableInfo, SamplingInfo
 from ..lazy import materialize, stack_data
-from ..sampling_array import ArrayObsInfo
 from .keys import CorrelatorAtTimeInfo, CorrelatorInfo, CorrelatorMatrixInfo, KeyForm, VEVInfo
 from .observables import CorrelatorObsInfo, VEVObsInfo
 from .operators import GenIrrepOperator, Operator, _int
@@ -682,7 +681,7 @@ def assemble(
     bindings = _index_qualifications(index, ops, cells, a.form, include_vevs and a.vevs is not None)
     values = _kind_cls(a.sampling_info)._from_parts(
         buf,
-        ArrayObsInfo("correlator_matrix", ensemble_info=ens),
+        ObservableInfo("correlator_matrix", ensemble_info=ens),
         a.sampling_info,
         bool(np.iscomplexobj(a.buf)),
         (TIME, SINK, SOURCE),
@@ -727,7 +726,7 @@ def _index_qualifications(index, ops, cells, form, vevs: bool) -> dict:
 def _vev_array(ops, buf, sampling_info, ens, bindings=None, refs=None) -> SigmondData:
     return _kind_cls(sampling_info)._from_parts(
         buf,
-        ArrayObsInfo("vevs", ensemble_info=ens),
+        ObservableInfo("vevs", ensemble_info=ens),
         sampling_info,
         bool(np.iscomplexobj(buf)),
         (OPERATOR,),
@@ -764,7 +763,7 @@ def assemble_correlator(
     bindings = _index_qualifications(index, ops, [cell], a.form, False)
     return _kind_cls(a.sampling_info)._from_parts(
         a.buf[:, 0],
-        ArrayObsInfo("correlator", ensemble_info=ens),
+        ObservableInfo("correlator", ensemble_info=ens),
         a.sampling_info,
         bool(np.iscomplexobj(a.buf)),
         (TIME,),
@@ -1241,7 +1240,7 @@ class CorrelatorMatrix:
         coords = list(self.info.coordinates)
         return SigmondData.from_data(
             data * scale[None, :, :, None],
-            ArrayObsInfo(f"normalized_t0_{norm_time}", ensemble_info=self.values.ensemble_info),
+            ObservableInfo(f"normalized_t0_{norm_time}", ensemble_info=self.values.ensemble_info),
             self.sampling_info,
             dim_names=(TIME, SINK, SOURCE),
             coords={TIME: list(self.times), SINK: coords, SOURCE: coords},

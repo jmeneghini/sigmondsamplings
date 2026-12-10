@@ -6,11 +6,12 @@ import numpy as np
 import pytest
 from pivot_data import spectrum
 
-from sigmondsamplings import AtObsInfo, EffectiveEnergyInfo
+from sigmondsamplings import PointObsInfo, EffectiveEnergyInfo
 from sigmondsamplings.correlators import CorrelatorObsInfo, SinglePivot
 from sigmondsamplings.correlators.effective import effective_energy
 from sigmondsamplings.correlators.keys import CorrelatorAtTimeInfo
 from sigmondsamplings.energy_levels import EnergyObsInfo
+from sigmondsamplings.identity import EnsembleKey, canonical, digest
 from sigmondsamplings.info import ObservableInfo, SectorInfo
 from sigmondsamplings.io.loader import SigmondLoader
 from sigmondsamplings.io.writer import SigmondWriter
@@ -18,7 +19,7 @@ from sigmondsamplings.metadata import (
     EnergyTarget, RotationBinding, SeriesInfo, element_from_record,
 )
 from sigmondsamplings.observable_collection import ObservableCollection
-from sigmondsamplings.sampling_array import ArrayObsInfo, SigmondDataArray
+from sigmondsamplings.sampling_array import SigmondDataArray
 
 
 def pivot(matrix, **kwargs):
@@ -37,7 +38,7 @@ def rotated_series():
 def test_matrix_to_effective_collection_file_and_rebuilt_series(tmp_path, lazy):
     matrix, p, diagonal, energies = rotated_series()
     eff = effective_energy(diagonal)
-    assert type(eff.observable_info) is ArrayObsInfo
+    assert type(eff.observable_info) is ObservableInfo
     assert not hasattr(eff.observable_info, "time_offset")
     assert eff.dims == ("time", "operator")
     np.testing.assert_allclose(eff.data, np.broadcast_to(energies[None, :, None], eff.data.shape), atol=1e-12)
@@ -45,7 +46,7 @@ def test_matrix_to_effective_collection_file_and_rebuilt_series(tmp_path, lazy):
         first = eff.infos[0, i].element
         for t in range(eff.shape[0]):
             info = eff.infos[t, i]
-            assert isinstance(info, AtObsInfo) and info.element is first
+            assert isinstance(info, PointObsInfo) and info.element is first
             assert info.time == eff.coords["time"][t] and info.rot_idx == i
             assert info.sector_info == matrix.info.channel.to_sector()
             assert not info.is_energy and not info.is_single_hadron
@@ -85,7 +86,7 @@ def test_settings_are_per_cell_and_distinguish_identities(kind, step):
     info = eff.infos[0, 0]
     element = info.element
     assert (element.kind, element.step, element.time_extent, element.subtract_const) == (kind, step, 20, .001)
-    changed = AtObsInfo(replace(element, time_extent=22), "time", info.time, ensemble_info=info.ensemble_info)
+    changed = PointObsInfo.of(replace(element, time_extent=22), "time", info.time, ensemble_info=info.ensemble_info)
     assert changed != info and changed.name != info.name
     assert element_from_record(element.to_record()) == element
 
@@ -168,7 +169,7 @@ def test_inconsistent_explicit_sources_are_diagnosed(field):
 def test_generic_series_snapshots_use_named_coordinates_and_are_immutable():
     matrix, _ = spectrum()
     times = np.arange(6)
-    parent = ArrayObsInfo("numeric_parent", ensemble_info=matrix.values.ensemble_info)
+    parent = ObservableInfo("numeric_parent", ensemble_info=matrix.values.ensemble_info)
     values = np.exp(-times[:, None, None] * np.array([.2, .5])[None, :, None]) * np.ones((1, 1, 13))
     data = SigmondDataArray.from_data(values, parent, matrix.values.sampling_info,
                                      dim_names=["time", "mode"], coords={"time": times, "mode": ["a", "b"]})
@@ -190,18 +191,18 @@ def test_generic_series_snapshots_use_named_coordinates_and_are_immutable():
 
 def test_at_coordinate_typed_values_labels_and_storage_names():
     element = SeriesInfo(json.dumps({"source": "snapshot"}), label=r"F_{x}({VAR})")
-    a = AtObsInfo(element, "time", np.int64(8))
-    b = AtObsInfo(element, "time", 8)
-    floating = AtObsInfo(element, "time", 8.)
+    a = PointObsInfo.of(element, "time", np.int64(8))
+    b = PointObsInfo.of(element, "time", 8)
+    floating = PointObsInfo.of(element, "time", 8.)
     assert a == b and hash(a) == hash(b) and a.name == b.name
     assert a != floating and a.name != floating.name
     assert a.time == 8 and a.latex_str == r"F_{x}(8)"
     before = a.name
     a.latex_str = r"\mathrm{custom}"
     assert a == b and hash(a) == hash(b) and a.name == before
-    assert AtObsInfo(element, "x", .125).time is None
+    assert PointObsInfo.of(element, "x", .125).time is None
     assert len(a.name.split("ID")[-1]) == 32
-    assert a.name != AtObsInfo(element, "time", 8, index=1).name
+    assert a.name != PointObsInfo.of(element, "time", 8, index=1).name
     with pytest.raises(ValueError, match="generated"):
         a.name = "renamed"
 
@@ -210,7 +211,7 @@ def test_at_coordinate_typed_values_labels_and_storage_names():
 def test_nonfinite_coordinates_and_constants_reject(value):
     source = SeriesInfo('{}')
     with pytest.raises(ValueError, match="finite"):
-        AtObsInfo(source, "time", value)
+        PointObsInfo.of(source, "time", value)
     with pytest.raises(ValueError, match="finite"):
         EffectiveEnergyInfo(source, subtract_const=value)
     matrix, _ = spectrum()
@@ -250,15 +251,15 @@ def test_nested_codec_rejects_unknown_or_contradictory_records(failure):
 
 
 def test_wrapper_codec_rejects_version_kind_identity_and_name_changes():
-    a = AtObsInfo(SeriesInfo('{}'), "time", 3)
+    a = PointObsInfo.of(SeriesInfo('{}'), "time", 3)
     base = ObservableInfo(a.name)
     for attrs in ({**a.to_attrs(), "metadata_version": 2},
                   {**a.to_attrs(), "value": 4},
                   {**a.to_attrs(), "element": {"element_kind": "unknown"}}):
         with pytest.raises(ValueError):
-            AtObsInfo.from_attrs(base, attrs)
+            PointObsInfo.from_attrs(base, attrs)
     with pytest.raises(ValueError, match="storage name"):
-        AtObsInfo.from_attrs(ObservableInfo("wrong"), a.to_attrs())
+        PointObsInfo.from_attrs(ObservableInfo("wrong"), a.to_attrs())
     with pytest.raises(ValueError, match="Unsupported observable"):
         SigmondLoader._apply_obs_attrs(base, {"obs_kind": "unknown", "metadata_version": 1})
 
@@ -268,8 +269,8 @@ def test_generated_id_collision_rejects_batch_and_append_even_with_overwrite(tmp
     from sigmondsamplings.sampling import SigmondSampling
     matrix, _ = spectrum()
     monkeypatch.setattr(metadata, "generated_name", lambda *args: "At_ID" + "0" * 32)
-    a = AtObsInfo(SeriesInfo('{}'), "time", 1, ensemble_info=matrix.values.ensemble_info)
-    b = AtObsInfo(SeriesInfo('{}'), "time", 2, ensemble_info=matrix.values.ensemble_info)
+    a = PointObsInfo.of(SeriesInfo('{}'), "time", 1, ensemble_info=matrix.values.ensemble_info)
+    b = PointObsInfo.of(SeriesInfo('{}'), "time", 2, ensemble_info=matrix.values.ensemble_info)
     def wrap(info):
         return SigmondSampling(np.ones(13), info, matrix.values.sampling_info)
     collection = ObservableCollection([wrap(a), wrap(b)])
@@ -319,12 +320,12 @@ def test_offdiagonal_elements_preserve_both_sources_without_a_scalar_mode():
 
 def test_coordinate_and_constant_identities_do_not_round():
     source = SeriesInfo('{}')
-    a = AtObsInfo(source, "x", .1)
-    b = AtObsInfo(source, "x", np.nextafter(.1, 1.))
+    a = PointObsInfo.of(source, "x", .1)
+    b = PointObsInfo.of(source, "x", np.nextafter(.1, 1.))
     assert a != b and a.name != b.name
     e = EffectiveEnergyInfo(source, subtract_const=.1)
     f = replace(e, subtract_const=np.nextafter(.1, 1.))
-    assert AtObsInfo(e, "time", 3).name != AtObsInfo(f, "time", 3).name
+    assert PointObsInfo.of(e, "time", 3).name != PointObsInfo.of(f, "time", 3).name
     encoded = SeriesInfo(json.dumps({"number_type": "float", "hex": (.1).hex()}))
     numeric = SeriesInfo(json.dumps(.1))
     assert encoded != numeric
@@ -334,9 +335,9 @@ def test_generic_element_labels_round_trip_outside_identity(tmp_path):
     from sigmondsamplings.sampling import SigmondSampling
     matrix, _ = spectrum()
     element = SeriesInfo('{}', label=r"F_{x}({var})")
-    info = AtObsInfo(element, "x", .1, ensemble_info=matrix.values.ensemble_info,
+    info = PointObsInfo.of(element, "x", .1, ensemble_info=matrix.values.ensemble_info,
                      latex_str=r"\mathrm{override}")
-    equal = AtObsInfo(replace(element, label="different label"), "x", .1, ensemble_info=info.ensemble_info)
+    equal = PointObsInfo.of(replace(element, label="different label"), "x", .1, ensemble_info=info.ensemble_info)
     assert info == equal and hash(info) == hash(equal) and info.name == equal.name
     path = tmp_path / "labels.hdf5"
     data = SigmondSampling(np.ones(13), info, matrix.values.sampling_info)
@@ -377,11 +378,11 @@ def test_full_identity_persists_and_tampered_record_rejects(tmp_path):
     with h5py.File(path, "a") as file:
         table = obsmeta.read(file["g"])
         record = next(iter(table.values()))
-        assert record["identity_record"] == cell.observable_info.identity_record
+        assert record["point_key"] == digest(cell.observable_info.key)
         assert "sector_info" not in record  # the wrapper forwards its element's sector
         record["element"]["step"] = 2
         obsmeta.write(file["g"], table)
-    with pytest.raises(ValueError, match="identity record"):
+    with pytest.raises(ValueError, match="identity"):
         SigmondLoader(str(path))
 
 
@@ -403,10 +404,10 @@ def test_source_components_distinguish_effective_cells_and_round_trip(tmp_path):
 
 def test_identity_projection_does_not_expose_mutable_ensemble_state():
     matrix, _ = spectrum()
-    info = AtObsInfo(SeriesInfo('{}'), "time", 1, ensemble_info=matrix.values.ensemble_info)
-    record = info.identity_record
-    record["context"]["ensemble"]["tweak_info"]["rebin"] = 99
-    assert info.ensemble_info.tweak_info["rebin"] == 1
+    info = PointObsInfo.of(SeriesInfo('{}'), "time", 1, ensemble_info=matrix.values.ensemble_info)
+    # The key names the ensemble by ID only; its binning and tweaks stay sample context.
+    assert info.key.ensemble == EnsembleKey.of(info.ensemble_info)
+    assert "tweak_info" not in json.dumps(canonical(info.key))
     assert info.public_attributes()["time"] == 1
 
 
@@ -446,10 +447,10 @@ def test_version_checks_apply_to_nested_sources_and_registered_key_annotations()
 
 def test_effective_generic_source_label_is_a_persisted_presentation_field():
     element = EffectiveEnergyInfo(SeriesInfo('{}', label=r"C_{\mathrm{custom}}"))
-    info = AtObsInfo(element, "time", 3)
+    info = PointObsInfo.of(element, "time", 3)
     attrs = info.to_attrs()
-    assert "source_label" in attrs and "source_label" not in attrs["identity_record"]
-    restored = AtObsInfo.from_attrs(ObservableInfo(info.name), attrs)
+    assert "source_label" in attrs and "source_label" not in json.dumps(attrs["element"])
+    restored = PointObsInfo.from_attrs(ObservableInfo(info.name), attrs)
     assert restored == info and restored.element.source.label == element.source.label
 
 

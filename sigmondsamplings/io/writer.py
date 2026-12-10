@@ -559,6 +559,8 @@ class SigmondWriter:
 
                             if identity_json(attrs.get("identity_record")) != identity_json(old.get("identity_record")):
                                 raise ValueError("Generated storage identity collision: unequal metadata records")
+                        if ("point_key" in attrs or "point_key" in old) and attrs.get("point_key") != old.get("point_key"):
+                            raise ValueError("Generated storage identity collision: unequal point keys")
                         if any(attrs.get(name) != old.get(name) for name in ("sink_rotation", "source_rotation")):
                             raise ValueError("Native storage key collision: rotation bindings differ; use distinct operator namespaces")
                 if overwrite:
