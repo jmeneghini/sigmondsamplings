@@ -932,10 +932,13 @@ class SigmondData:
             or any(np.iscomplexobj(arg) for arg in new_inputs)
             or np.iscomplexobj(result_data)
         )
-        from .arithmetic import arithmetic_info
+        from .arithmetic import arithmetic_info, arithmetic_params, arithmetic_ref
         info = arithmetic_info(ufunc.__name__, [arg.observable_info if flag else arg
                                                for arg, flag in zip(inputs, is_data)])
-        return self._new(result_data, info, is_complex)
+        out = self._new(result_data, info, is_complex)
+        out.__dict__["_estimate"] = arithmetic_ref(ufunc.__name__, arithmetic_params(inputs),
+                                                   [op.estimate for op in operands])
+        return out
 
     def __array_function__(self, func, types, args, kwargs):
         """``np.concatenate`` / ``np.stack`` of N-D objects keep labels; else plain numpy."""

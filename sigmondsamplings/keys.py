@@ -19,7 +19,8 @@ key:
   prediction series; :class:`PointKey` binds one coordinate of any
   non-correlator family, with the point's index, type and represented part.
 * :class:`EnergyKey`, :class:`NonInteractingEnergyKey` and
-  :class:`MomentumSquaredKey` name energies (step 4).
+  :class:`MomentumSquaredKey` name energies, and :class:`DerivedKey` a scalar
+  arithmetic result (step 4).
 
 The native Sigmond record of a correlator or VEV key is :attr:`native`; the
 qualification lives only in Python and in SS metadata.
@@ -362,6 +363,41 @@ class PointKey(ObservableKey):
 
 
 FAMILY_KEYS = (EffectiveEnergySeriesKey, NamedSeriesKey, DerivedSeriesKey, PredictionSeriesKey)
+
+
+@dataclass(frozen=True)
+class DerivedKey(ObservableKey):
+    """A scalar arithmetic result: operation, operand identities and point context.
+
+    ``operands`` are, in order, digests of the operands' observable keys and
+    the canonical records of constant arguments (the operation's parameters).
+    ``contract`` defaults to nonsimple: arithmetic establishes no bin-level
+    contract. A result over several ensembles carries their joint key.
+    """
+
+    operation: str
+    operands: tuple[str, ...]
+    sector: Any = None
+    index: int = 0
+    component: str = "re"
+    contract: str = "n"
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not isinstance(self.operation, str) or not self.operation:
+            raise ValueError("a derived operation must be a nonempty string")
+        object.__setattr__(self, "operands", tuple(self.operands))
+        object.__setattr__(self, "index", int(self.index))
+        _check_component(self.component)
+
+    @property
+    def sector_info(self):
+        from .info import SectorInfo
+
+        return self.sector if self.sector is not None else SectorInfo()
+
+    def __str__(self) -> str:
+        return f"{self.operation}({len(self.operands)} operands) {self.index}"
 
 
 # ---------------------------------------------------------------------------

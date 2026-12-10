@@ -9,16 +9,29 @@ from numbers import Integral, Real
 
 import numpy as np
 
-from .identity import canonical
+from .identity import EnsembleKey, canonical, digest
 from .info import INDEP_ENSEMBLE, ObservableInfo, SectorInfo, register_obs_kind
 from .metadata import (
-    VERSION, CorrelatorSource, PointObsInfo, _ensemble_free, _json, _version, ensemble_record,
-    generated_name, identity_json, observable_record,
+    VERSION, PointObsInfo, _json, _version, generated_name, identity_json,
 )
 
 
-def _identifier(record):
-    return hashlib.sha256(identity_json(record).encode()).hexdigest()
+def operand_identifier(info, *, at_time=False):
+    """The identity of an arithmetic operand: a digest of its observable key.
+
+    A time-aligned operand drops its time, which belongs to the result, so every
+    time of one series shares one derived family. Keys hold the ensemble ID, so
+    rebinned copies of an operand give one identifier.
+    """
+    key = info.key
+    if at_time and isinstance(info, PointObsInfo):
+        record = dict(family=canonical(key.family), coord=key.coord, index=key.index,
+                      op_type=key.op_type, component=key.component)
+    elif at_time and hasattr(key, "series") and hasattr(key, "time"):
+        record = dict(family=canonical(key.series), index=info.index, op_type=info.op_type)
+    else:
+        record = dict(key=canonical(key))
+    return digest(record)
 
 
 def constant_record(value):
@@ -123,11 +136,16 @@ DerivedElement.isospin = property(ObservableInfo.isospin.fget)
 
 @register_obs_kind("derived")
 class DerivedObsInfo(ObservableInfo):
-    """Arithmetic result, with source context but no energy or pivot claims."""
-    def __init__(self, derivation, *, ensemble_info=INDEP_ENSEMBLE, latex_str=None):
+    """Arithmetic result, with source context but no energy or pivot claims.
+
+    ``ensemble_key`` is the joint key of a result whose operands span ensembles;
+    it is used only while the info's description is the ``indep`` placeholder.
+    """
+    def __init__(self, derivation, *, ensemble_info=INDEP_ENSEMBLE, latex_str=None, ensemble_key=None):
         if not isinstance(derivation, DerivedElement):
             raise TypeError("derivation must be a DerivedElement")
         self._derivation = derivation
+        self._ensemble_key = None if ensemble_key is None else EnsembleKey.of(ensemble_key)
         super().__init__("", ensemble_info=ensemble_info, sector_info=derivation.sector_info, latex_str=latex_str)
         del self._sector_info
 
@@ -140,10 +158,22 @@ class DerivedObsInfo(ObservableInfo):
         return self._derivation
 
     @property
+    def _key_ensemble(self):
+        joint = getattr(self, "_ensemble_key", None)
+        if joint is not None and self.ensemble_info.name == INDEP_ENSEMBLE.name:
+            return joint
+        return EnsembleKey.of(self.ensemble_info)
+
+    @property
     def identity_record(self):
+        """The record the storage name is generated from.
+
+        Its context holds the ensemble ID(s), not the description: extents and
+        binning are sample context, and a native header cannot always keep them.
+        """
         return dict(obs_kind="derived", metadata_version=VERSION, derivation=self.derivation.to_record(),
                     context=dict(index=self.index, op_type=self.op_type, re_im=self.re_im,
-                                 ensemble=ensemble_record(self.ensemble_info)))
+                                 ensemble=list(self._key_ensemble.members)))
 
     @property
     def name(self):
@@ -162,12 +192,23 @@ class DerivedObsInfo(ObservableInfo):
     def latex_str(self, value):
         self._latex_str = value
 
+    @property
+    def key(self):
+        """The :class:`~.keys.DerivedKey`: operation, operand identities and context."""
+        from .keys import DerivedKey
+
+        d = self.derivation
+        return DerivedKey(self._key_ensemble, d.operation, d.operands, d.sector_info, self.index, self.re_im, self.op_type)
+
     def to_attrs(self):
         attrs = dict(obs_kind=self.obs_kind, metadata_version=VERSION,
                      derivation=self.derivation.to_record(), operand_labels=list(self.derivation.labels),
                      identity_record=self.identity_record)
         if self._latex_str is not None:
             attrs["latex_str"] = self._latex_str
+        joint = getattr(self, "_ensemble_key", None)
+        if joint is not None:
+            attrs["ensemble_key"] = list(joint.members)
         return attrs
 
     @classmethod
@@ -176,17 +217,31 @@ class DerivedObsInfo(ObservableInfo):
         _version(attrs, required=True)
         derivation = DerivedElement.from_record(attrs["derivation"])
         derivation = replace(derivation, labels=tuple(attrs.get("operand_labels", ())))
-        result = cls(derivation, ensemble_info=base.ensemble_info, latex_str=attrs.get("latex_str"))
+        joint = attrs.get("ensemble_key")
+        result = cls(derivation, ensemble_info=base.ensemble_info, latex_str=attrs.get("latex_str"),
+                     ensemble_key=None if joint is None else EnsembleKey(tuple(str(m) for m in joint)))
         result.index, result.op_type, result.re_im = base.index, base.op_type, base.re_im
-        if result.name != base.name or identity_json(attrs["identity_record"]) != identity_json(result.identity_record):
+        stored = attrs["identity_record"]
+        context = dict(stored.get("context", {}))
+        if isinstance(context.get("ensemble"), dict):
+            # A record written before step 4 embeds the ensemble description, which
+            # the file header may not keep: verify the record against itself, its
+            # storage name and everything but that description. It re-exports under
+            # the new generated name.
+            ours = result.identity_record
+            ok = (base.name == generated_name("Derived", stored)
+                  and context["ensemble"].get("name") == base.ensemble_info.name
+                  and identity_json(dict(stored, context=dict(context, ensemble=None)))
+                  == identity_json(dict(ours, context=dict(ours["context"], ensemble=None))))
+        else:
+            ok = result.name == base.name and identity_json(stored) == identity_json(result.identity_record)
+        if not ok:
             raise ValueError("Derived storage name or identity record contradicts metadata")
         return result
 
-    def _key_fields(self):
-        return (identity_json(_ensemble_free(self.identity_record, self.ensemble_info)),)
-
     def __eq__(self, other):
-        return isinstance(other, DerivedObsInfo) and identity_json(self.identity_record) == identity_json(other.identity_record)
+        return (isinstance(other, DerivedObsInfo) and self.ensemble_info == other.ensemble_info
+                and identity_json(self.identity_record) == identity_json(other.identity_record))
 
     def __hash__(self):
         return hash(identity_json(self.identity_record))
@@ -200,27 +255,18 @@ def arithmetic_info(operation, inputs):
         getattr(s, f.name) == getattr(sectors[0], f.name) for s in sectors) else None
         for f in fields(SectorInfo)})
     ensemble = infos[0].ensemble_info if all(info.ensemble_info == infos[0].ensemble_info for info in infos) else INDEP_ENSEMBLE
+    joint = EnsembleKey.joint(*(info.key.ensemble for info in infos))
     times = [info.time for info in infos if getattr(info, "time", None) is not None]
     at_time = bool(times) and all(time == times[0] for time in times)
     records, labels = [], []
     for item in inputs:
         if isinstance(item, ObservableInfo):
             if at_time and isinstance(item, PointObsInfo):
-                # A time-aligned operand is its family and context; the shared
-                # time belongs to the result, so every time gets one derived family.
-                key = item.key
-                record = dict(family=canonical(key.family), coord=key.coord, index=key.index,
-                              op_type=key.op_type, component=key.component)
                 label = item._latex_str if item._latex_str is not None else item.element.latex_str
-            elif at_time and getattr(item, "native_key", None) is not None and hasattr(item, "hermitian"):
-                source = CorrelatorSource(item.element, item.hermitian, item.subtract_vev,
-                                         item.re_im, item.sink_rotation, item.source_rotation)
-                record = dict(element=source.to_record(), context=dict(index=item.index,
-                              re_im=item.re_im, op_type=item.op_type, ensemble=ensemble_record(item.ensemble_info)))
-                label = item.latex_str
             else:
-                record, label = observable_record(item), item.latex_str
-            records.append(_json(dict(kind="observable", identifier=_identifier(record))))
+                label = item.latex_str
+            identifier = operand_identifier(item, at_time=at_time)
+            records.append(_json(dict(kind="observable", identifier=identifier)))
             labels.append(label)
         else:
             records.append(_json(constant_record(item)))
@@ -234,4 +280,26 @@ def arithmetic_info(operation, inputs):
     element = DerivedElement(operation, tuple(records), sector, tuple(labels), offset, extent)
     if at_time:
         return PointObsInfo.of(element, "time", times[0], ensemble_info=ensemble)
-    return DerivedObsInfo(element, ensemble_info=ensemble)
+    return DerivedObsInfo(element, ensemble_info=ensemble,
+                          ensemble_key=joint if joint.is_joint else None)
+
+
+def arithmetic_params(inputs):
+    """The parameters of an arithmetic ref: each constant argument's record, in order.
+
+    A ``SigmondData`` argument is a placeholder (``None``); its estimate ref is an input.
+    """
+    from .data import SigmondData
+
+    return dict(arguments=[None if isinstance(item, SigmondData) else constant_record(item)
+                           for item in inputs])
+
+
+def arithmetic_ref(operation, params, refs, selector=None):
+    """The estimate ref of an arithmetic result: the operation, input refs and constants.
+
+    The ref never hashes result samples; ``selector`` names a cell of an array result.
+    """
+    from .identity import derived_ref
+
+    return derived_ref(operation, refs, params, selector)

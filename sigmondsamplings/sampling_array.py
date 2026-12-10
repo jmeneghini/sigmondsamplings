@@ -723,24 +723,30 @@ def array_ufunc(self: SigmondData, ufunc: np.ufunc, inputs, operands) -> Sigmond
     shape = tuple(result.shape[:-1])
     coords = {d: result.indexes[d].values for d in dims if d in result.indexes}
 
-    from .arithmetic import arithmetic_info
+    from .arithmetic import arithmetic_info, arithmetic_params, arithmetic_ref
 
     obs_info = arithmetic_info(ufunc.__name__, [arg.observable_info if isinstance(arg, SigmondData)
                                                else arg for arg in inputs])
+    params = arithmetic_params(inputs)
+    estimates = [arg.cell_estimates if isinstance(arg, SigmondData) else None for arg in inputs]
     infos = np.empty(shape, dtype=object)
+    refs = np.empty(shape, dtype=object)
     for index in np.ndindex(shape):
-        cell_inputs = []
-        for arg in inputs:
+        cell_inputs, cell_refs = [], []
+        for arg, arg_refs in zip(inputs, estimates):
             if isinstance(arg, SigmondData):
                 cell_index = tuple(index[dims.index(dim)] for dim in arg.dims)
                 cell_inputs.append(arg.infos[cell_index])
+                cell_refs.append(arg_refs[cell_index])
             else:
                 cell_inputs.append(arg)
         infos[index] = arithmetic_info(ufunc.__name__, cell_inputs)
+        refs[index] = arithmetic_ref(ufunc.__name__, params, cell_refs,
+                                     selector=dict(zip(dims, (int(i) for i in index))))
 
     is_complex = any(op.is_complex for op in operands) or np.iscomplexobj(result.values)
     return _kind_cls(self.sampling_info)._from_parts(
-        result.values, obs_info, self.sampling_info, is_complex, dims, coords, infos
+        result.values, obs_info, self.sampling_info, is_complex, dims, coords, infos, refs
     )
 
 

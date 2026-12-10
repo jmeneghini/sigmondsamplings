@@ -170,7 +170,7 @@ sequence](#implementation-sequence).
 | `OverlapObsInfo` | `OverlapKey`. | 3 |
 | `EnergyObsInfo`, `SHEnergyObsInfo` | `EnergyKey`, `NonInteractingEnergyKey`, or `MomentumSquaredKey`. Constructor and accessor spellings stay as adapters. | 4 (part 1 done) |
 | `EnergyTarget` | `EnergyKey`. Its embedded `EnsembleInfo` JSON is replaced by the key's `EnsembleKey`; the description stays beside the key, uncompared, to rebuild `.energy`. | 4 (part 1 done) |
-| `DerivedElement`, `DerivedObsInfo` | A derived key over the operation, operand keys, and parameters. Operand refs go to provenance. Step 3 added `DerivedSeriesKey` for time-aligned results; its operands are still canonical records rather than keys, and scalar `DerivedObsInfo` is unchanged. | 3 (family), 4 (operand keys, scalar results) |
+| `DerivedElement`, `DerivedObsInfo` | A derived key over the operation, operand keys, and parameters. Operand refs go to provenance. Step 3 added `DerivedSeriesKey` for time-aligned results; step 4 identifies every operand by a digest of its key and gives scalar results a `DerivedKey`. | 3 (family), 4 (part 2 done) |
 | `PredictionSeriesInfo` | `PredictionSeriesKey`, a family named by its prediction series ID. | 3 (done) |
 | Fit parameter infos from [params.py](../sigmondsamplings/fitting/params.py) | `NamedKey` in the fit's namespace, carrying the fit's `EnsembleKey`. | 4 |
 | `SectorInfo`, `Particle` | Retained. | — |
@@ -321,7 +321,7 @@ needs only `NativeObservableKey` and can start alongside step 1.
 | 1. Identity contract (done: `c52f0e4`) | Add `EnsembleKey`, the key types built from the existing frozen types, and the `EstimateRef` derivation for imports and user-supplied samples. Give each existing info class computed `.key` and `.estimate` adapters, and rename the native `.key` to `.native_key`. Switch `SigmondData` identity and the collection operations in [observable_collection.py](../sigmondsamplings/observable_collection.py) to (key, estimate). Add `with_data`, `named`, and `reinterpret`. Start warnings on `.data` assignment and on setters of identity fields. | The dropped-estimate and ensemble-hash tests pass. The rename test passes through the snapshot methods. In-place setters still carry the hazard, with a warning, until step 5. Loading one file twice gives equal `SigmondData`. Rebinned data shares a key. `+` concatenates, and dictionary conversion raises on a duplicate key. |
 | 2. Canonical native records (done: `a43c14f`) | Add immutable native component keys and one pairing routine. Route the existing [loader](../sigmondsamplings/io/loader.py), [writer](../sigmondsamplings/io/writer.py), and [metadata table](../sigmondsamplings/io/obsmeta.py) through them while adapting the current constructors. Read version-1 element records. | The simplicity-flag pairing test passes. Eager/lazy pairing agrees. Long/short fixtures, lone Im, duplicate components, and legacy attrs have regression coverage. Discovery reads no samples. |
 | 3. Correlator path (done: `e018564`, `b394bd8`, `2f88838`) | Add family and point keys, operator qualification, `OverlapKey`, and derived pivot IDs. Route the [index](../sigmondsamplings/correlators/index.py), [matrix](../sigmondsamplings/correlators/matrix.py), [pivot](../sigmondsamplings/correlators/pivot.py), and [time-series view](../sigmondsamplings/time_series.py) through one cell metadata path. Retire `AtObsInfo` and the array infos. | The matrix-export test passes. Native import → matrix → pivot diagonal → selection → export preserves both endpoint bindings, source time, component, and refs. Two pivots solved from different data get different IDs, and re-solving one input reproduces its ID. Two pivots with identical native labels coexist in Python, with deterministic ambiguity and export diagnostics. |
-| 4. Energy path, fits, and arithmetic (part 1, energy keys, done) | Derived and prediction series already have family keys from step 3. Map [energy metadata](../sigmondsamplings/energy_levels.py), [collection queries](../sigmondsamplings/observable_collection.py), fit outputs, derived arithmetic, and [PyCalQ import](../sigmondsamplings/io/pycalq.py) onto typed keys and snapshots. Add fit refs, including the persisted-run-ID fallback. Retain existing constructor and accessor spellings as adapters during migration. | Single hadrons, CM/lab energies, shifted and normalized levels, `qcmsq`, and particle assignments round-trip. Two fits of one target on one ensemble survive in one collection. A multi-ensemble fit's outputs carry a joint `EnsembleKey`. Scoped edits have explicit ownership, failed batches leave the original intact, and presentation edits preserve identities. |
+| 4. Energy path, fits, and arithmetic (parts 1 and 2, energy keys and arithmetic, done) | Derived and prediction series already have family keys from step 3. Map [energy metadata](../sigmondsamplings/energy_levels.py), [collection queries](../sigmondsamplings/observable_collection.py), fit outputs, derived arithmetic, and [PyCalQ import](../sigmondsamplings/io/pycalq.py) onto typed keys and snapshots. Add fit refs, including the persisted-run-ID fallback. Retain existing constructor and accessor spellings as adapters during migration. | Single hadrons, CM/lab energies, shifted and normalized levels, `qcmsq`, and particle assignments round-trip. Two fits of one target on one ensemble survive in one collection. A multi-ensemble fit's outputs carry a joint `EnsembleKey`. Scoped edits have explicit ownership, failed batches leave the original intact, and presentation edits preserve identities. |
 | 5. Native integration and migration | Fold `PointObsInfo` and the other key-bearing info classes into the composed `ObservableInfo`. Run the real and complex Sigmond cases, exercise older files and CLI workflows, and document the move from write-through `obs.update` and in-place edits to the snapshot methods. After the warning period, remove the `.data` setter and mark buffers read-only. Retire the legacy setters and internal equality paths. | The rename test passes with setters removed, and the buffer-alias test passes. Sigmond reads Python output in each exercised native mode and Python reads Sigmond output. Existing energy notebooks keep their filters and groupings. The active research code paths listed under [Tradeoffs](#tradeoffs-and-open-decisions) run without warnings. Any unsupported native capability is documented next to its fixture or validation rule. |
 
 ### Verification checklist
@@ -376,12 +376,13 @@ way:
 | `e018564` | Step 3, part 1: typed correlator-path keys, operator qualification, derived pivot IDs, matrix bindings, index ambiguity diagnostics. |
 | `b394bd8` | Step 3, part 2: per-cell estimate refs from import to export. |
 | `2f88838` | Step 3, part 3: `PointObsInfo` replaces `AtObsInfo` and the array infos. |
-| (uncommitted) | Step 4, part 1: typed energy keys and a key-based `EnergyTarget`. |
+| `abed502` | Step 4, part 1: typed energy keys and a key-based `EnergyTarget`. |
+| (uncommitted) | Step 4, part 2: derived arithmetic keys, operand keys and derived refs. |
 
-Step 4 is split into parts. Part 1 covers the energy keys. The remaining parts are fit refs and
-fit-parameter keys (including the joint `EnsembleKey` of a multi-ensemble fit), derived
-arithmetic's operand keys and scalar results, and scoped collection edits. The fit part touches
-`fitting/model_func.py` and `fitting/result.py`.
+Step 4 is split into parts. Part 1 covers the energy keys and part 2 derived arithmetic. The
+remaining parts are scoped collection edits, and fit refs and fit-parameter keys (including the
+joint `EnsembleKey` of a multi-ensemble fit). The fit part touches `fitting/model_func.py` and
+`fitting/result.py`.
 
 After each commit the full test suite failed on exactly the tests that failed before this
 work, compared by test ID. Those failures come from fixtures or a `sigmond_query` missing in
@@ -459,19 +460,36 @@ the development environment.
      effective-energy and prediction records load. `EnergyTarget.of(sector, ensemble, ...)`
      replaces the positional constructor.
    - File formats are unchanged: energies still persist their fields in `ObsMeta`.
+8. **Derived arithmetic (step 4, part 2).**
+   - An operand is identified by a digest of its observable key, not by its full record. A
+     time-aligned operand drops its time, using its family or correlator series key. Rebinned
+     copies of an operand therefore give one derived identity, and an energy's NI assignment no
+     longer enters it.
+   - A scalar `DerivedObsInfo` has a `DerivedKey`: operation, operand identities (constants
+     included as their records), sector, index, component and contract. The contract stays
+     nonsimple.
+   - A result over several ensembles keeps the `indep` description but carries the joint
+     `EnsembleKey`, persisted as an `ensemble_key` attr.
+   - The derived identity record, and so the generated storage name, holds the ensemble IDs
+     rather than the description. A record written before step 4 embeds the description; it is
+     verified against itself, its storage name and everything but that description, and it
+     re-exports under the new name. Its operand identifiers keep the old record-based form, so
+     its key differs from the key of the same arithmetic recomputed now.
+   - Arithmetic refs are `derived_ref(operation, input refs, constant records)`, and an array
+     result derives each cell's ref from the operand cells' refs, selected by cell. No result
+     samples are hashed.
 
 ### Known gaps
 
-- **Some refs still come from sample buffers.** Rebinning, generic arithmetic, and `from_data`
-  give buffer-derived refs, so their inputs are not recorded. Component projection is covered:
+- **Some refs still come from sample buffers.** Rebinning and `from_data` give buffer-derived
+  refs, so their inputs are not recorded. Component projection is covered:
   `component()` keeps a real array's cell refs and derives a `component` ref from each complex
   cell's ref.
-- **Ensemble descriptions remain in some identities.** `observable_record`, used for derived
-  operands and for series wrapped from non-placeholder cells, still embeds the full
-  `EnsembleInfo`. Rebinned copies can therefore get different derived identities. Step 4's
-  operand keys should remove it.
-- **`DerivedObsInfo` keeps its generic key.** Its key is still an `InfoKey` over its identity
-  record, as planned for step 4.
+- **Ensemble descriptions remain in some identities.** `observable_record`, used for series
+  wrapped from non-placeholder cells, still embeds the full `EnsembleInfo`. A `DerivedSeriesKey`
+  takes its `time_extent` from the operands' description when their elements give none.
+- **Time-aligned results over several ensembles have no joint key.** A `PointObsInfo` takes
+  its ensemble from its description, so such a result is keyed on `indep`.
 - **An energy's state has no assignment scheme or pivot ref.** The energy infos record
   `rot_idx` but not the pivot that defines it, and no named level-assignment scheme. Modes of two
   pivots with equal sector and `rot_idx` on one ensemble therefore share a key, as their
@@ -484,10 +502,15 @@ the development environment.
 
 ### Findings
 
-- **Bug, predates this work: a file can lose its temporal extent.** Writing an ensemble with no
-  spatial extent and reading it back gives `temporal_extent=None`. A time-aligned derived record
-  stored in such a file then fails its own identity check on read. This happens with the code
-  before step 3 as well (checked against commit `b394bd8`). Not fixed.
+- **Bug, predates this work: a file loses a lone lattice extent.** `EnsembleInfo.short_str`
+  writes the packed header only when both extents are known and the bare ID otherwise. Writing
+  an ensemble with one extent therefore reads back with neither. Two failures follow:
+  - A time-aligned derived record stored in such a file fails its own identity check on read.
+    This happens before step 3 as well (checked against commit `b394bd8`). Not fixed.
+  - `INDEP_ENSEMBLE` is `EnsembleInfo("indep", 1, 1)`, whose third positional argument is
+    `spatial_extent`. A scalar arithmetic result over two ensembles could therefore never be
+    read back (checked against commit `abed502`). Part 2 fixes this case by keeping the
+    description out of the derived identity record; the header behaviour is unchanged.
 - **`ObsMeta` reserves the field name `key`.** It joins a row to its dataset and silently
   overwrites any metadata field of that name. This is why the point record's digest is stored
   as `point_key`.
