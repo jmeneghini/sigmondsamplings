@@ -11,7 +11,7 @@ def average(
     file: Path | None = typer.Argument(None, help="Input Sigmond bins/samplings file."),
     output: Path | None = typer.Option(None, "--output", "-o", help="Output Sigmond HDF5 file."),
     normalise: str = typer.Option(..., "--normalise", help="Required: sum or mean."),
-    recipe: Path | None = typer.Option(None, "--recipe", help="Explicitly mapped Sigmond TOML recipe."),
+    recipe: Path | None = typer.Option(None, "--recipe", help="Source-list or explicitly mapped Sigmond TOML recipe."),
     channel: str | None = typer.Option(None, "--channel", help="Averaged channel number or unique substring."),
     in_group: str | None = typer.Option(None, "--in-group", help="Input Sigmond HDF5 group."),
     spatial_info: bool = typer.Option(True, "--spatial-info/--no-spatial-info", help="Include constituent spatial types/IDs in averaged names."),

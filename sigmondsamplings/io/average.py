@@ -9,13 +9,14 @@ from pathlib import Path
 
 import h5py
 
-from ..average_spec import read_average_spec
+from ..average_spec import SigmondSourceAverageSpec, read_average_spec
 from ..correlators.average import average_matrices, averaging_plan
 from ..correlators.keys import CorrelatorMatrixInfo
 from ..correlators.operators import parse_operator
 from ..data import _kind_cls
 from ..identity import derived_ref
 from ..info import SamplingInfo
+from .average_sources import average_sources
 from .loader import SigmondLoader
 
 
@@ -40,7 +41,7 @@ def average_file(
     time_policy="strict", diagonal_imag="zero", key_form=None,
     tmin=None, tmax=None, overwrite=False, dry_run=False, sampling=None,
 ):
-    """Average a Sigmond file or an explicitly mapped Sigmond recipe, returning its report.
+    """Average a Sigmond file or recipe, returning its report.
 
     A JSON manifest is embedded as a dataset in each output data group;
     native Sigmond keys and scaffolding remain standard. Publication uses one
@@ -75,6 +76,7 @@ def average_file(
                   time_policy=time_policy, basis_policy=basis_policy,
                   spatial_info=spatial_info, irrep_info=irrep_info, tmin=tmin, tmax=tmax,
                   sampling=sampling)
+    spec = None
     if recipe is not None:
         if any((channel is not None, in_group is not None, key_form is not None,
                 not spatial_info, not irrep_info, basis_policy != "strict",
@@ -82,6 +84,9 @@ def average_file(
             raise ValueError("put input selection/grouping in the recipe when using --recipe")
         spec = read_average_spec(recipe)
         base_dir = Path(recipe).resolve().parent
+    if isinstance(spec, SigmondSourceAverageSpec):
+        results = average_sources(spec, base_dir, destination, report, dry_run=dry_run)
+    elif spec is not None:
         info = CorrelatorMatrixInfo(spec.result_operators)
         names = list(spec.result_operators)
         if len(set(names)) != len(names):

@@ -6,6 +6,11 @@ are measurements within a configuration, not independent statistical samples.
 Bins inputs stay bins; samplings retain their draw axis. Optional resampling of
 bins happens jointly after averaging.
 
+Use a source-list recipe to combine source-resolved BL bins and equivalent
+momentum frames and irrep rows in one run. The file form averages equivalent
+channels within one file or group. A version-1 mapped recipe accepts explicitly
+aligned bins or samplings with user-provided operator maps.
+
 ```bash
 ss average raw.hdf5 -o averaged.hdf5 --normalise mean --dry-run
 ss average raw.hdf5 -o averaged.hdf5 --normalise mean
@@ -89,6 +94,98 @@ Each orbit has its own HDF5 group. Orbit identity is preserved in its name and
 manifest, since native PSQ-only labels cannot themselves distinguish all orbits.
 Do not merge such groups solely by PSQ/irrep labels.
 
+## Source-resolved BL bins
+
+A version-2 recipe describes one replica and one HDF5 file or group per source
+measurement. Every group must contain the same BL operator identities and raw
+channels. Directions may differ across sources and channels. Use the same
+configuration order, ensemble metadata, and omissions in every export, with
+rebin factor 1. Supply the retained configuration IDs in actual bin order as
+`REPLICA:CONFIG`. These IDs are assertions about the producer's bin order.
+
+```toml
+version = 2
+kind = "sigmond"
+replica = "r001"
+phase = "raw"
+nt = 128
+
+[[sources]]
+id = "t0-hit0"
+file = "r001-src0.hdf5"
+group = "bins"
+key_form = "plain"
+config_ids = ["r001:100", "r001:104", "r001:108"]
+t0 = [1, 32, 125]
+
+[[sources]]
+id = "t16-hit0"
+file = "r001-src16.hdf5"
+group = "bins"
+key_form = "plain"
+config_ids = ["r001:100", "r001:104", "r001:108"]
+t0 = [17, 48, 13]
+```
+
+Paths are relative to the recipe. Omit `group` when a file has a single data
+group. Include a hit label in the unique source ID when multiple hits use the
+same source time. Set `key_form` when the input stores both plain and HermMat
+keys.
+
+`phase = "raw"` applies an antiperiodic wrap sign and an extra backward minus
+sign to matrices of single-baryon or ordered meson-baryon operators. Each raw
+matrix must have a common propagation direction and phase rule. For matrices
+requiring the correction, supply the temporal extent `nt` and one effective
+origin `t0` per retained configuration, with the nominal offset and any
+dataset-specific modulo already applied. The origin and selected separation
+must lie in `[0, nt)`. Use `phase = "corrected"` for values to be used as
+stored. In that case `nt` and `t0` may be omitted.
+
+```bash
+ss average --recipe sources.toml --normalise mean --tmin 2 --tmax 32 --dry-run
+ss average --recipe sources.toml --normalise mean --tmin 2 --tmax 32 -o averaged.hdf5
+ss query groups averaged.hdf5
+ss query corr averaged.hdf5 --group GROUP --channels
+```
+
+The bounds are inclusive and apply to the stored source-sink separations.
+Every source and raw momentum/row term must cover every selected separation in
+its orbit, using either stored order of each Hermitian cell. Shared sparse
+separations are valid. The matrix axis named `source` indexes source operators.
+The mean divides by the product of the number of source measurements
+and raw channels for that orbit. The dry-run and output manifest list the
+resolved inputs, directions, phase rules, and each orbit's separations and
+divisor. Add `--sampling jackknife` to jackknife the averaged configuration bins.
+For the same workflow in Python, call
+`average_file(recipe="sources.toml", output="averaged.hdf5", normalise="mean")`
+from `sigmondsamplings`.
+
+### Export raw BasicLapH records with Sigmond
+
+Run one native Sigmond job per source using the corresponding BL correlator
+files. Use the replica's common `MCBinsInfo` with the same `Omissions` and rebin
+factor 1. Export the original plain `MCObservable` keys, with the stored
+separations and the forward or backward flag on each original BL operator.
+List every available real and imaginary component at each separation. For
+example, this task exports one real part at separation 2.
+
+```xml
+<Task>
+  <Action>WriteToFile</Action>
+  <FileType>bins</FileType>
+  <FileFormat>hdf5</FileFormat>
+  <FileName>r001-src0.hdf5[bins]</FileName>
+  <MCObservable>
+    <CorrT>BL{nucleon P=(0,0,0) G1g_1 SS_0} BL{nucleon P=(0,0,0) G1g_1 SS_0} time=2</CorrT>
+    <Arg>Re</Arg>
+  </MCObservable>
+</Task>
+```
+
+Use the retained configuration order from that export in `config_ids`.
+The [implementation handoff](full_correlator_averaging_handoff.md) describes
+the reference converter's origin and phase conventions.
+
 ## Explicit Sigmond maps and coefficients
 
 GI names alone are insufficient for automatic equivalence inference. A recipe
@@ -152,11 +249,12 @@ Optional `--sampling jackknife` or `--sampling bootstrap:N:SEED` resamples the
 averaged bins jointly. Omit it to retain bins and choose statistical blocking
 later. A GEVP/effective-energy fit remains a separate task.
 
-The tests compare explicit synthetic matrices, sample alignment, complex
-coefficients, missing coverage,
-name collisions, PSQ=9 output groups and CLI roundtrips. The optional
-`sigmond_oracle` test runs native CorrelatorMatrixSuperposition and independently
-loads an SS output containing its manifest.
+The tests compare source-list means and sums against synthetic bins with
+per-configuration phases, replica omissions, sparse separations, and a joint
+jackknife. They also cover mapped coefficients, missing coverage, name
+collisions, PSQ=9 output groups, and CLI roundtrips. The optional
+`sigmond_oracle` test runs native CorrelatorMatrixSuperposition and reads an
+SS output containing its manifest.
 
 ## Project adapters
 

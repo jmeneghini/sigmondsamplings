@@ -1,5 +1,10 @@
 # Handoff: channel averaging of correlators in sigmondsamplings / `ss`
 
+Historical handoff: the channel stage below was implemented in `7622743`.
+For the current task, including source-time alignment and averaging, use
+[the full averaging handoff](full_correlator_averaging_handoff.md). Statements
+below about what is not implemented describe the older baseline.
+
 Goal: add averaging of correlator matrices over equivalent momentum frames and irrep rows
 (-> one `PSQ=n`, row-less channel), reproducing Sigmond's `CorrelatorMatrixSuperposition`
 exactly, with explicit normalisation. Today neither the library nor `ss` can do this.

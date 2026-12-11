@@ -749,11 +749,13 @@ class SigmondLoader:
         num_bins = int(bins_info.find("NumberOfBins").text)
 
         # Extract tweak info if present
-        tweak_info = {}
+        # Native MCBinsInfo defaults to rebin factor 1. The retained count
+        # can be smaller than the nominal count solely because of omissions.
+        tweak_info = {"rebin": 1}
         tweak_element = bins_info.find("TweakEnsemble")
         if tweak_element is not None:
             for child in tweak_element:
-                tweak_info[child.tag] = child.text
+                tweak_info[child.tag.lower()] = child.text
 
         ensemble_info = self._build_ensemble_info(
             ensemble_element, num_measurements, num_bins, tweak_info

@@ -238,10 +238,15 @@ def averaging_plan(index, *, spatial_info=True, irrep_info=True, basis_policy="s
     Assumes a cubic spatial lattice with the usual full cubic symmetry and a
     common operator-construction convention. No direction phases are fitted.
     """
+    return _plan_channels(index.channels, spatial_info=spatial_info, irrep_info=irrep_info,
+                          basis_policy=basis_policy)
+
+
+def _plan_channels(channels, *, spatial_info=True, irrep_info=True, basis_policy="strict"):
     if basis_policy not in ("strict", "intersection"):
         raise ValueError("basis_policy must be strict or intersection")
     groups = {}
-    for channel, operators in index.channels.items():
+    for channel, operators in channels.items():
         if any(not isinstance(op, BasicLapHOperator) for op in operators):
             raise ValueError("automatic averaging requires BL operators; use an explicit map for GI")
         if channel.momentum is None:

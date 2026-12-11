@@ -248,13 +248,14 @@ class EnsembleInfo:
             temporal_extent: Temporal lattice extent (optional)
             num_streams: Number of Monte Carlo streams (optional)
             num_bins: Target number of bins after rebinning (optional).
-                     If provided, rebin_size will be calculated automatically.
+                     Preserved alongside a rebin factor in tweak_info, as in
+                     native headers that report a retained bin count.
             rebin_size: Rebinning factor (optional). Alternative to num_bins.
             tweak_info: Additional tweak information
 
         Note:
             - If both num_bins and rebin_size are None: no rebinning
-            - If num_bins is provided: rebin_size will be calculated
+            - If only num_bins is provided: rebin_size will be calculated
             - If rebin_size is provided via tweak_info['rebin']: use that
             - Cannot specify both num_bins and rebin_size explicitly
         """
@@ -290,9 +291,9 @@ class EnsembleInfo:
             self.tweak_info["rebin"] = rebin_size
             self.num_bins = num_measurements // rebin_size
         elif num_bins is not None:
-            # Given num_bins, calculate rebin_size
             self.num_bins = num_bins
-            self.tweak_info["rebin"] = num_measurements // num_bins
+            if "rebin" not in self.tweak_info:
+                self.tweak_info["rebin"] = num_measurements // num_bins
         elif "rebin" in self.tweak_info:
             # rebin_size in tweak_info, calculate num_bins
             self.num_bins = num_measurements // self.tweak_info["rebin"]

@@ -6,11 +6,21 @@ import xml.etree.ElementTree as ET
 import h5py
 import numpy as np
 import pytest
+import tomlkit
 from test_correlator_average import ENS, matrices, terms
 from typer.testing import CliRunner
 
+from sigmondsamplings.bins import SigmondBins
 from sigmondsamplings.cli.main import app
-from sigmondsamplings.correlators import average_matrices
+from sigmondsamplings.correlators import (
+    BasicLapHOperator,
+    CorrelatorAtTimeInfo,
+    CorrelatorInfo,
+    Hadron,
+    average_matrices,
+)
+from sigmondsamplings.correlators.observables import observable_info_for
+from sigmondsamplings.info import EnsembleInfo
 from sigmondsamplings.io.average import average_file
 from sigmondsamplings.io.loader import SigmondLoader
 from sigmondsamplings.io.writer import SigmondWriter
@@ -83,8 +93,6 @@ def test_public_writer_rejects_duplicate_groups_and_keeps_old_output_on_failure(
 
 
 def test_recipe_selects_ambiguous_input_key_form(tmp_path):
-    import tomlkit
-
     index, _ = terms()
     plan, ms = matrices(index)
     source = tmp_path / "both-forms.hdf5"
@@ -150,7 +158,6 @@ def test_strict_coverage_and_transactional_failure(tmp_path):
 def test_explicit_gi_recipe_aligns_maps_and_complex_coefficients(tmp_path):
     from dataclasses import replace
 
-    import tomlkit
     file = sigmond_input(tmp_path)
     first, second = tmp_path / "a.hdf5", tmp_path / "b.hdf5"
     average_file(file, first, normalise="mean")
@@ -175,6 +182,270 @@ def test_explicit_gi_recipe_aligns_maps_and_complex_coefficients(tmp_path):
     recipe.write_text(tomlkit.dumps(definition))
     with pytest.raises(ValueError, match="sample order"):
         average_file(recipe=recipe, normalise="mean", dry_run=True)
+
+
+SOURCE_TIMES = (0, 2, 5, 7)
+SOURCE_FRAMES = (((1, 0, 0), (1, 2)), ((0, 1, 0), (1, 2)))
+SOURCE_ORIGINS = ((14, 2, 15, 5), (0, 4, 2, 11))
+
+
+def source_fixture(tmp_path, *, corrected=False, frames=SOURCE_FRAMES,
+                   flavors=("nucleon", "pion"), defect=None):
+    ensemble = EnsembleInfo("source_test", 10, spatial_extent=8, temporal_extent=16,
+                            num_streams=1, num_bins=4,
+                            tweak_info={"Omissions": "0 2 4 5 7 9", "rebin": 1})
+    config_ids = ["r001:101", "r001:103", "r001:106", "r001:108"]
+    recipe = dict(kind="sigmond", version=2, replica="r001",
+                  phase="corrected" if corrected else "raw", sources=[])
+    if not corrected:
+        recipe["nt"] = 16
+    expected = {}
+    for s, origins in enumerate(SOURCE_ORIGINS):
+        items = []
+        direction = 1 if s == 0 else -1
+        for flavor in flavors:
+            antiperiodic = flavor in ("nucleon", "meson-baryon")
+            irrep = "T1up" if flavor == "pion" else "G1g"
+            for frame, (momentum, rows) in enumerate(frames):
+                orbit = tuple(sorted(map(abs, momentum)))
+                for row in rows:
+                    if flavor in ("meson-baryon", "baryon-meson"):
+                        pion = Hadron("pion", (0, 0, 0), "A1um", "SS")
+                        pairs = [(pion, Hadron("nucleon", momentum, "G1g", "SS", i))
+                                 for i in range(2)]
+                        if flavor == "baryon-meson":
+                            pairs = [pair[::-1] for pair in pairs]
+                        ops = [BasicLapHOperator(pair, irrep, row, "doublet", backwards=s == 1)
+                               for pair in pairs]
+                    else:
+                        ops = [BasicLapHOperator.single(flavor, momentum, irrep, row, "SS", i,
+                                                        backwards=s == 1)
+                               for i in range(2)]
+                    term = np.zeros((len(SOURCE_TIMES), 2, 2, 4), dtype=complex)
+                    for time_index, t in enumerate(SOURCE_TIMES):
+                        factors = np.array([direction if 0 <= origin + direction * t < 16
+                                            else -direction for origin in origins])
+                        values = np.empty((2, 2, 4), dtype=complex)
+                        for i, j in np.ndindex(2, 2):
+                            bins = 40 * s + 20 * frame + 8 * row + 3 * i + j + t + np.arange(4) / 3
+                            if (s, frame, row, t, i, j) == (0, 0, 1, 2, 0, 0):
+                                bins = np.zeros(4)  # Measured real-only zero.
+                            else:
+                                bins = bins + 1j * (4 * i - 2 * j + s + np.arange(4) / 7)
+                            values[i, j] = bins
+                            if row == 2 and (i, j) == (1, 0):
+                                continue
+                            if defect and defect(s, frame, row, t, i, j):
+                                continue
+                            if antiperiodic and corrected:
+                                bins = bins * factors
+                            key = CorrelatorAtTimeInfo(CorrelatorInfo(ops[i], ops[j]), t)
+                            info = observable_info_for(key.to_sigmond(), "re", ensemble)
+                            items.append(SigmondBins(bins, info, is_complex=np.iscomplexobj(bins)))
+                        if row == 2:
+                            values[1, 0] = values[0, 1].conj()
+                        assembled = (values + values.swapaxes(0, 1).conj()) / 2
+                        term[time_index] = assembled * (factors if antiperiodic else 1)
+                    expected.setdefault((orbit, irrep), []).append(term)
+        # Exercise both group autodetection and explicit nested group selection.
+        path = tmp_path / f"source-{s}.hdf5"
+        SigmondWriter().write_bins_hdf5(str(path), items, group="bins/source", overwrite=True)
+        entry = dict(id=f"hit{s}", file=path.name, config_ids=config_ids.copy())
+        if s:
+            entry.update(group="/bins/source/", key_form="plain")
+        if not corrected:
+            entry["t0"] = list(origins)
+        recipe["sources"].append(entry)
+    return recipe, expected
+
+
+def _source_recipe(tmp_path, spec):
+    path = tmp_path / "sources.toml"
+    path.write_text(tomlkit.dumps(spec))
+    return path
+
+
+def _source_matrix(path, plan):
+    index = SigmondLoader(path, group=plan["group"], lazy=True).correlators
+    return index.matrix(plan["result_operators"])
+
+
+def test_source_recipe_cli_phase_normalisation_and_joint_jackknife(tmp_path, monkeypatch):
+    from sigmondsamplings.io import lazy
+
+    spec, expected = source_fixture(tmp_path)
+    recipe = _source_recipe(tmp_path, spec)
+    output = tmp_path / "averaged.hdf5"
+    cli = CliRunner()
+    command = ["average", "--recipe", str(recipe), "-o", str(output), "--normalise", "mean",
+               "--tmin", "1", "--tmax", "5"]
+
+    def no_sample_reads(*args, **kwargs):
+        pytest.fail("dry-run read correlator values")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(lazy, "_read_record", no_sample_reads)
+        patch.setattr(lazy, "materialize", no_sample_reads)
+        dry = cli.invoke(app, [*command, "--dry-run"])
+    assert dry.exit_code == 0, dry.output
+    plan = json.loads(dry.output)
+    assert not output.exists()
+    assert len(plan["plans"]) == 2
+    assert [source["group"] for source in plan["sources"]] == ["bins/source"] * 2
+    assert plan["sources"][1]["config_ids"] == spec["sources"][1]["config_ids"]
+    assert plan["sources"][1]["t0"] == list(SOURCE_ORIGINS[1])
+    for group in plan["plans"]:
+        assert group["separations"] == [2, 5]
+        assert group["term_count"] == group["divisor"] == 8
+        assert {term["direction"] for term in group["source_terms"]} == {1, -1}
+        expected_rule = "antiperiodic" if "_G1g_" in group["group"] else "as_stored"
+        assert {term["phase_rule"] for term in group["source_terms"]} == {expected_rule}
+    native = SigmondLoader(tmp_path / "source-0.hdf5").correlators.ensemble_info
+    assert native.num_measurements == 10 and native.num_bins == 4
+    assert native.tweak_info == {"omissions": "0 2 4 5 7 9", "rebin": 1}
+
+    written = cli.invoke(app, command)
+    assert written.exit_code == 0, written.output
+    report = json.loads(written.output)
+    assert report["plans"] == plan["plans"]
+    summed, resampled = tmp_path / "sum.hdf5", tmp_path / "jackknife.hdf5"
+    average_file(recipe=recipe, output=summed, normalise="sum", tmin=1, tmax=5)
+    average_file(recipe=recipe, output=resampled, normalise="mean", tmin=1, tmax=5,
+                 sampling="jackknife")
+    corrected_dir = tmp_path / "corrected"
+    corrected_dir.mkdir()
+    corrected_spec, _ = source_fixture(corrected_dir, corrected=True)
+    corrected = corrected_dir / "averaged.hdf5"
+    average_file(recipe=_source_recipe(corrected_dir, corrected_spec), output=corrected,
+                 normalise="mean", tmin=1, tmax=5)
+    for group in plan["plans"]:
+        irrep = group["group"].split("_")[1]
+        contributions = np.stack(expected[((0, 0, 1), irrep)])[:, 1:3]
+        direct = contributions.mean(axis=0)
+        np.testing.assert_allclose(_source_matrix(output, group).values.data, direct)
+        np.testing.assert_allclose(_source_matrix(corrected, group).values.data, direct)
+        np.testing.assert_allclose(_source_matrix(summed, group).values.data,
+                                   contributions.sum(axis=0))
+        matrix = _source_matrix(resampled, group)
+        jackknife = np.stack([direct.mean(axis=-1),
+                              *(np.delete(direct, i, axis=-1).mean(axis=-1) for i in range(4))],
+                             axis=-1)
+        assert not matrix.is_bins
+        assert matrix.values.ensemble_info.tweak_info == native.tweak_info
+        np.testing.assert_allclose(matrix.values.data, jackknife)
+        query = cli.invoke(app, ["query", "corr", str(output), "--group", group["group"],
+                                 "--channels", "--format", "json"])
+        assert query.exit_code == 0, query.output
+        with h5py.File(output) as handle:
+            assert json.loads(handle[group["group"]]["AveragingManifest"].asstr()[()]) == report
+
+
+@pytest.mark.parametrize("case, message", [
+    ("channel", r"hit1.*raw channels differ.*missing"),
+    ("operator", r"hit1.*operator identities differ.*missing"),
+    ("cell", r"hit1.*missing cell.*at separation 2"),
+    ("separation", r"hit1.*missing separations.*2"),
+    ("input", r"hit1.*repeated input file/group"),
+    ("alias", r"hit1.*repeated input file/group"),
+    ("source_id", "duplicate source ID"),
+    ("order", r"hit1.*configuration ID order"),
+    ("origins", r"hit1.*t0 must have one origin"),
+    ("extent", "differs from ensemble Nt"),
+    ("rebinned", "rebinned inputs"),
+    ("samplings", "expected configuration bins"),
+])
+def test_source_recipe_rejects_invalid_metadata_in_dry_run(tmp_path, case, message):
+    def defect(s, frame, row, t, i, j):
+        if s != 1 or frame != 0 or row != 1:
+            return False
+        return (case == "channel" or (case == "operator" and 1 in (i, j))
+                or (case == "separation" and t == 2)
+                or (case == "cell" and t == 2 and i != j))
+
+    spec, _ = source_fixture(tmp_path, flavors=("nucleon",), defect=defect)
+    first, second = spec["sources"]
+    path = tmp_path / first["file"]
+    if case == "input":
+        second["file"] = first["file"]
+    elif case == "alias":
+        with h5py.File(path, "r+") as handle:
+            handle["second_name"] = handle["bins/source"]
+        first["group"] = "bins/source"
+        second.update(file=first["file"], group="second_name")
+    elif case == "source_id":
+        second["id"] = first["id"]
+    elif case == "order":
+        second["config_ids"].reverse()
+    elif case == "origins":
+        second["t0"].pop()
+    elif case == "extent":
+        spec["nt"] = 17
+    elif case == "rebinned":
+        with h5py.File(path, "r+") as handle:
+            group = handle["bins/source"]
+            header = group["Header"][()].replace(b"<Omissions>", b"<Rebin>2</Rebin><Omissions>")
+            del group["Header"]
+            group.create_dataset("Header", data=header)
+    elif case == "samplings":
+        sampling = tmp_path / "sampling.hdf5"
+        spec["sources"] = [first]
+        average_file(recipe=_source_recipe(tmp_path, spec), output=sampling,
+                     normalise="mean", sampling="jackknife")
+        first["file"] = sampling.name
+    with pytest.raises(ValueError, match=message):
+        average_file(recipe=_source_recipe(tmp_path, spec), normalise="mean", dry_run=True)
+
+
+def test_source_recipe_keeps_distinct_psq9_orbits(tmp_path):
+    frames = (((3, 0, 0), (1,)), ((2, 2, 1), (1, 2)), ((2, -1, 2), (1,)))
+    spec, expected = source_fixture(tmp_path, corrected=True, frames=frames, flavors=("pion",))
+    recipe = _source_recipe(tmp_path, spec)
+    dry = average_file(recipe=recipe, normalise="mean", dry_run=True)
+    assert {tuple(group["orbit"]): group["divisor"] for group in dry["plans"]} == {
+        (0, 0, 3): 2, (1, 2, 2): 6,
+    }
+    output = tmp_path / "averaged.hdf5"
+    report = average_file(recipe=recipe, output=output, normalise="mean")
+    assert dry["plans"] == report["plans"]
+    with h5py.File(output) as handle:
+        for group in report["plans"]:
+            orbit = tuple(group["orbit"])
+            manifest = json.loads(handle[group["group"]]["AveragingManifest"].asstr()[()])
+            assert manifest["plans"] == report["plans"]
+            np.testing.assert_allclose(_source_matrix(output, group).values.data,
+                                       np.mean(expected[(orbit, "T1up")], axis=0))
+    for source in spec["sources"]:
+        with pytest.raises(ValueError, match="overwrite a recipe input"):
+            average_file(recipe=recipe, output=tmp_path / source["file"], normalise="mean",
+                         overwrite=True)
+
+
+@pytest.mark.parametrize("flavor, rule", [("meson-baryon", "antiperiodic"),
+                                         ("baryon-meson", "as_stored")])
+def test_source_recipe_phase_uses_constituent_order(tmp_path, flavor, rule):
+    spec, expected = source_fixture(tmp_path, flavors=(flavor,))
+    output = tmp_path / "averaged.hdf5"
+    report = average_file(recipe=_source_recipe(tmp_path, spec), output=output, normalise="mean")
+    plan, = report["plans"]
+    assert {term["phase_rule"] for term in plan["source_terms"]} == {rule}
+    np.testing.assert_allclose(_source_matrix(output, plan).values.data,
+                               np.mean(expected[((0, 0, 1), "G1g")], axis=0))
+
+
+def test_source_recipe_resolves_distinct_groups_in_one_file(tmp_path):
+    spec, expected = source_fixture(tmp_path, flavors=("nucleon",))
+    first, second = spec["sources"]
+    with h5py.File(tmp_path / first["file"], "r+") as dest:
+        with h5py.File(tmp_path / second["file"]) as source:
+            source.copy("bins/source", dest, name="other_source")
+    first["group"] = "bins/source"
+    second.update(file=first["file"], group="other_source")
+    output = tmp_path / "averaged.hdf5"
+    report = average_file(recipe=_source_recipe(tmp_path, spec), output=output, normalise="mean")
+    plan, = report["plans"]
+    assert [source["group"] for source in report["sources"]] == ["bins/source", "other_source"]
+    np.testing.assert_allclose(_source_matrix(output, plan).values.data,
+                               np.mean(expected[((0, 0, 1), "G1g")], axis=0))
 
 
 @pytest.mark.sigmond_oracle
