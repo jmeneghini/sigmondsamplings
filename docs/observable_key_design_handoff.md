@@ -322,7 +322,7 @@ needs only `NativeObservableKey` and can start alongside step 1.
 | 2. Canonical native records (done: `a43c14f`) | Add immutable native component keys and one pairing routine. Route the existing [loader](../sigmondsamplings/io/loader.py), [writer](../sigmondsamplings/io/writer.py), and [metadata table](../sigmondsamplings/io/obsmeta.py) through them while adapting the current constructors. Read version-1 element records. | The simplicity-flag pairing test passes. Eager/lazy pairing agrees. Long/short fixtures, lone Im, duplicate components, and legacy attrs have regression coverage. Discovery reads no samples. |
 | 3. Correlator path (done: `e018564`, `b394bd8`, `2f88838`) | Add family and point keys, operator qualification, `OverlapKey`, and derived pivot IDs. Route the [index](../sigmondsamplings/correlators/index.py), [matrix](../sigmondsamplings/correlators/matrix.py), [pivot](../sigmondsamplings/correlators/pivot.py), and [time-series view](../sigmondsamplings/time_series.py) through one cell metadata path. Retire `AtObsInfo` and the array infos. | The matrix-export test passes. Native import → matrix → pivot diagonal → selection → export preserves both endpoint bindings, source time, component, and refs. Two pivots solved from different data get different IDs, and re-solving one input reproduces its ID. Two pivots with identical native labels coexist in Python, with deterministic ambiguity and export diagnostics. |
 | 4. Energy path, fits, and arithmetic (done: `abed502`, `3d46618`, `5f1d4a7`, `6bf066a`) | Derived and prediction series already have family keys from step 3. Map [energy metadata](../sigmondsamplings/energy_levels.py), [collection queries](../sigmondsamplings/observable_collection.py), fit outputs, derived arithmetic, and [PyCalQ import](../sigmondsamplings/io/pycalq.py) onto typed keys and snapshots. Add fit refs, including the persisted-run-ID fallback. Retain existing constructor and accessor spellings as adapters during migration. | Single hadrons, CM/lab energies, shifted and normalized levels, `qcmsq`, and particle assignments round-trip. Two fits of one target on one ensemble survive in one collection. A multi-ensemble fit's outputs carry a joint `EnsembleKey`. Scoped edits have explicit ownership, failed batches leave the original intact, and presentation edits preserve identities. |
-| 5. Native integration and migration (in progress) | Fold `PointObsInfo` and the other key-bearing info classes into the composed `ObservableInfo`. Run the real and complex Sigmond cases, exercise older files and CLI workflows, and document the move from write-through `obs.update` and in-place edits to the snapshot methods. After the warning period, remove the `.data` setter and mark buffers read-only. Retire the legacy setters and internal equality paths. | The rename test passes with setters removed, and the buffer-alias test passes. Sigmond reads Python output in each exercised native mode and Python reads Sigmond output. Existing energy notebooks keep their filters and groupings. The active research code paths listed under [Tradeoffs](#tradeoffs-and-open-decisions) run without warnings. Any unsupported native capability is documented next to its fixture or validation rule. |
+| 5. Native integration and migration (done, see deviations 11–14) | Fold `PointObsInfo` and the other key-bearing info classes into the composed `ObservableInfo`. Run the real and complex Sigmond cases, exercise older files and CLI workflows, and document the move from write-through `obs.update` and in-place edits to the snapshot methods. After the warning period, remove the `.data` setter and mark buffers read-only. Retire the legacy setters and internal equality paths. | The rename test passes with setters removed, and the buffer-alias test passes. Sigmond reads Python output in each exercised native mode and Python reads Sigmond output. Existing energy notebooks keep their filters and groupings. The active research code paths listed under [Tradeoffs](#tradeoffs-and-open-decisions) run without warnings. Any unsupported native capability is documented next to its fixture or validation rule. |
 
 ### Verification checklist
 
@@ -366,8 +366,7 @@ acceptance check.
 
 ## Implementation status, deviations, and findings
 
-Updated 2026-12-10. Steps 0–4 are committed on `pycalq-levels-convert`, and step 5 is under
-way:
+Updated 2026-12-10. Steps 0–5 are done on `pycalq-levels-convert`:
 
 | Commit | Content |
 | --- | --- |
@@ -382,7 +381,8 @@ way:
 | `6bf066a` | Step 4, part 4: fit refs, fit-parameter keys and joint output ensembles. |
 | `6d5f2b7` | Step 5, part 1: points and derived results become composed `ObservableInfo`s. |
 | `55d8258` | Step 5, part 2: in-place identity and sample edits raise; buffers are read-only. |
-| (uncommitted) | Step 5, part 3: research scripts migrated; `update_name`, `replace` and `SigmondData.ensemble_info` close the remaining in-place routes. |
+| `357b244` | Step 5, part 3: research scripts migrated; `update_name`, `replace` and `SigmondData.ensemble_info` close the remaining in-place routes. |
+| (uncommitted) | Step 5, part 4: Sigmond parity, older files and CLI workflows checked; no library change. |
 
 Step 4 was split into four parts: energy keys, derived arithmetic, collection edits, and fits.
 The fit part needed no change to `fitting/model_func.py` or `fitting/result.py`.
@@ -596,7 +596,41 @@ the development environment.
         - `load_fit_results` passes `enable_caching`, which `SigmondLoader` no longer
           accepts.
 
-### Known gaps
+14. **Sigmond parity, older files and the CLI (step 5, part 4).** No library change was
+    needed. The checks ran on a copy of `tests/` in the session scratchpad, with the pivot
+    fixtures taken from `HEAD`. The deletion of `tests/fixtures/pivot` in the working tree
+    was left alone.
+    - Sigmond binaries came from the local build at
+      `~/code/lqcd/sigmond/build/cp311-cp311-macosx_27_0_arm64` (complex numbers). It is newer
+      than `/opt/homebrew/bin/sigmond_batch`, and it also supplies `sigmond_query`.
+    - Passed with `SS_REQUIRE_SIGMOND=1`:
+      - the live complex build-and-rotate, connected-mode, overlap, mask, cut, reverse and
+        improved-operator cases, and the empty-write case;
+      - all 20 golden pivot cases (`cn_*` and `rn_*`), including the native read of a file
+        that SigmondSamplings rotated;
+      - the effective-energy kernel against Sigmond per sample.
+    - Not exercised: the 9 live `rn_*` cases. They need a real-number Sigmond build, and
+      none is installed.
+    - With fixtures and `sigmond_query` present, the remaining suite failures come from test
+      data missing in this checkout (`tests/data`, which also holds the fstream inputs), not
+      from code. The full suite in the repository still matches the baseline failure IDs.
+    - Real files were each read eagerly and lazily, with the same keys, refs and samples both
+      ways. Each was rewritten, and the rewrite read back with the same keys and samples;
+      `sigmond_query` reads every rewrite.
+      - Sigmond rotated samplings (tetraquark a1g, 1089 correlator records).
+      - Sigmond bins (tetraquark a1g, 17028 correlator records).
+      - SigmondSamplings energy files written in June and November 2026 (930 and 184
+        levels).
+    - The `ss` CLI on real files, with `FutureWarning`s as errors:
+      - `query info`, `query energy` and `query corr` work.
+      - `convert` works on two fstream `.smp` files, using Sigmond's `sigmond_query`.
+      - `edit` works for pruning, scoping, and retag with `--rename`. The retag gives the same
+        keys and samples as on `6bf066a`.
+      - `combine` merges two files with the same sampling.
+      - Refusals that are correct: retagging every psq=0 level to `ecm` collides with the
+        stored `ecm` levels; combining files with different samplings; `--add-ref` without
+        `--tag-energy`.
+    - Two behaviours predate this work and were left. See the findings.
 
 - **Some refs still come from sample buffers.** Rebinning and `from_data` give buffer-derived
   refs, so their inputs are not recorded. Component projection is covered:
@@ -645,6 +679,15 @@ the development environment.
 - **`decode_metadata` checks every record against the single module `VERSION`.** A record kind
   cannot have its own version number without changing that check. That is why the `"point"`
   record is version 1.
+- **Predates this work: a fit-spectrum file with one root `Info` over nested groups is not
+  loadable.** Sigmond wrote such a file in June 2025 (`two_scalar_fields/.../3fit_spectrum/
+  data/samples/*.hdf5`): an `Info` group at the root, beside `isosinglet_S0` and
+  `single_hadrons`. The loader calls it "not a valid Sigmond HDF5 file" for every group
+  choice. Commit `73df3b9`, before step 2, does the same. The later SigmondSamplings copies of
+  these files load.
+- **Predates this work: `ss edit --only` re-applies its scope after `--set`.** A retag such as
+  `--where energy_type=delab --set energy_type=elab --only` therefore removes every
+  observable, and the command refuses to write. Commit `6bf066a` does the same.
 - **Python `==` merges `8` and `8.0`.** `PointKey` carries a `value_type` field so that integer
   and floating coordinates stay distinct keys, as the old identity records did.
 
