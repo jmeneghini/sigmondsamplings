@@ -63,12 +63,9 @@ def test_sector_validation_display_and_unknown_values():
 @pytest.mark.parametrize("kind", [ObservableInfo, EnergyObsInfo])
 def test_normalization_and_copied_edits(kind):
     a = kind("first", sector_info=SECTOR, psq=0, irrep="A1um")
-    b = a.copy()
-    assert b.sector_info is SECTOR
+    assert a.copy().sector_info is SECTOR
     assert a.isospin == "triplet" and a.strangeness == a.S == 0
-    b.psq = 2
-    b.strangeness = -1
-    b.Q = 1
+    b = a.replace(psq=2, strangeness=-1, Q=1)
     assert a.sector_info is SECTOR
     assert b.sector_info == replace(SECTOR, psq=2, S=-1, Q=1)
     assert not {"psq", "irrep", "strangeness", "twoI"}.intersection(vars(a))
@@ -111,7 +108,7 @@ def test_keyed_sectors_remain_read_only_and_preserve_both_channels():
                 setattr(info, facet, value)
     assert corr.sink_channel == OPS[0].channel
     assert corr.source_channel == OPS[1].channel
-    corr.name = corr.name.replace("A1um_1", "A9_1")
+    corr = corr.replace(name=corr.name.replace("A1um_1", "A9_1"))
     assert corr.native_key is None and corr.key_error is not None
     assert corr.sector_info == SectorInfo() and corr.irrep is None
 
@@ -234,9 +231,7 @@ def test_rotation_names_and_labels_keep_both_indices_separate():
 
 def test_single_hadron_sector_edits_keep_legacy_particle_projection_consistent(tmp_path):
     original = SHEnergyObsInfo(particle="pi", sector_info=SECTOR, ensemble_info=ENS)
-    changed = original.copy()
-    changed.psq = 1
-    changed.name = "moving_pi"
+    changed = original.replace(psq=1, name="moving_pi")
     assert original.psq == original.particles[0].psq == 0
     assert changed.psq == changed.particles[0].psq == 1
     assert changed.to_attrs()["ni_pairs"] == ["pi(1)"]

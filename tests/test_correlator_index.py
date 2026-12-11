@@ -97,8 +97,7 @@ def test_correlator_infos_parse_lazily_and_tolerate_bad_names():
     assert bad.native_key is None and bad.time is None and "operator" in str(bad.key_error)
     built = CorrelatorObsInfo(key=ckey(1, 0, 7))
     assert built._name is None and built.name == ckey(1, 0, 7).to_sigmond()
-    renamed = built.copy()
-    renamed.name = built.name + "_x"
+    renamed = built.replace(name=built.name + "_x")
     assert renamed.native_key is None and built.native_key == ckey(1, 0, 7)
     vinfo = VEVObsInfo(key=VEVInfo(OPS[2]))
     assert vinfo.operator == OPS[2] and vinfo.obs_kind == "vev"

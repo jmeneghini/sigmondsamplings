@@ -212,8 +212,7 @@ def test_explicit_element_or_context_disagreement_is_diagnosed(problem):
     if problem == "element":
         infos[1] = PointObsInfo.of(replace(infos[1].element, step=2), "time", 1, ensemble_info=ENS)
     elif problem == "component":
-        infos[1] = infos[1].copy()
-        infos[1].re_im = "im"
+        infos[1] = infos[1].replace(re_im="im")
     else:
         infos[1] = PointObsInfo.of(infos[1].element, "time", 99, ensemble_info=ENS)
     invalid = data._with_replaced_infos(infos)

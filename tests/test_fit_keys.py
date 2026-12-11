@@ -139,8 +139,7 @@ def test_a_joint_key_applies_only_while_the_description_is_the_placeholder():
     info = ObservableInfo("abc")
     info._join_ensembles(EnsembleKey.joint("x", "y"))
     assert info.key.ensemble == EnsembleKey.joint("x", "y")
-    info.ensemble_info = ENS
-    assert info.key.ensemble == EnsembleKey.of(ENS)
+    assert info.replace(ensemble_info=ENS).key.ensemble == EnsembleKey.of(ENS)
     single = ObservableInfo("abc")
     single._join_ensembles(EnsembleKey.of("x"))
     assert single.key.ensemble == EnsembleKey.of("indep")

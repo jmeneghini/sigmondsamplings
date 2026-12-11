@@ -8,12 +8,12 @@ remove the marker in the same change and name the test in that step's exit condi
 
 | Test | Expected to pass after |
 | --- | --- |
-| rename_keeps_set_membership | step 5 (setters removed); step 1 via snapshot methods |
+| rename_keeps_set_membership | passes since step 5 (setters removed) |
 | equal_metadata_estimates_both_survive | passes since step 1 |
 | ensemble_equality_and_hash_agree | passes since step 1 |
 | reim_pairing_respects_simplicity | passes since step 2 |
 | matrix_export_keeps_pivot_bindings | passes since step 3 |
-| replaced_view_does_not_alias_samples | step 5 |
+| replaced_view_does_not_alias_samples | passes since step 5 (read-only buffers) |
 """
 
 from __future__ import annotations
@@ -47,7 +47,6 @@ def sampling(value: float, **kwargs) -> SigmondSampling:
     return SigmondSampling(np.full(21, value), info(**kwargs), SAMPLING)
 
 
-@regression("5", "renaming an info changes its hash, so a set can no longer find it")
 def test_rename_keeps_set_membership():
     target = info("a")
     members = {target}
@@ -105,7 +104,6 @@ def test_matrix_export_keeps_pivot_bindings():
     assert bindings(rotated.to_collection(include_vevs=False)) == expected
 
 
-@regression("5", "a metadata-only view from obs.replace shares a writable sample buffer")
 def test_replaced_view_does_not_alias_samples():
     original = sampling(1.0, name="y")
     renamed = ObservableCollection([original]).obs.replace(name="z")[0]

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from buffers import writable
 
 from sigmondsamplings.analysis import NonlinearBinsWarning
 from sigmondsamplings.bins import SigmondBins
@@ -265,11 +266,11 @@ class TestCollection:
         original = ObservableCollection([bins_a])
 
         copied = original.copy()
-        copied[0].data[0] = -999
-        copied[0].observable_info.name = "copied"
+        writable(copied[0])[0] = -999
 
         assert original[0].data[0] != -999
-        assert original[0].observable_info.name == "obs_a"
+        assert copied[0].observable_info is not original[0].observable_info
+        assert copied[0].observable_info == original[0].observable_info
 
 
 # ──────────────────────────────────────────────────────────────────────────────

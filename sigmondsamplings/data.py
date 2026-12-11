@@ -38,8 +38,8 @@ from .identity import (
     ObservableKey,
     buffer_digest,
     derived_ref,
+    forbid_snapshot_edit,
     samples_ref,
-    warn_snapshot_edit,
 )
 from .info import EnsembleInfo, ObservableInfo, SamplingInfo
 
@@ -74,6 +74,15 @@ def _kind_cls(sampling_info: SamplingInfo | None) -> type[SigmondData]:
 
     return SigmondSampling
 
+
+
+def _read_only(buffer):
+    """A read-only view of an ndarray buffer (anything else unchanged)."""
+    if not isinstance(buffer, np.ndarray) or not buffer.flags.writeable:
+        return buffer
+    view = buffer.view()
+    view.flags.writeable = False
+    return view
 
 class SigmondData:
     """Abstract base: a sample buffer of shape ``S + (N,)`` plus metadata.
@@ -182,20 +191,18 @@ class SigmondData:
 
     @property
     def data(self) -> np.ndarray:
-        """The sample buffer, sample axis last.
+        """The sample buffer, sample axis last, as a read-only view.
 
-        Assigning it from user code is deprecated (:class:`SnapshotEditWarning`):
-        use :meth:`with_data`, which returns a new snapshot. An assignment still
-        works during the warning period and derives a new :attr:`estimate` from
-        the new buffer. Writing into the buffer (``obs.data[i] = x``) is not
-        detected and leaves a stale estimate until buffers become read-only.
+        Writing into it (``obs.data[i] = x``) raises ``ValueError``, and assigning
+        it from user code raises :class:`~sigmondsamplings.identity.SnapshotEditError`:
+        use :meth:`with_data`, which returns a new snapshot with its own estimate.
         """
-        return self._data
+        return _read_only(self._data)
 
     @data.setter
     def data(self, value: np.ndarray) -> None:
-        warn_snapshot_edit(
-            f"assigning {type(self).__name__}.data in place is deprecated; "
+        forbid_snapshot_edit(
+            f"{type(self).__name__}.data cannot be assigned in place; "
             "use .with_data(samples), which returns a new snapshot"
         )
         self._data = value
@@ -624,11 +631,7 @@ class SigmondData:
         self._require_scalar("reinterpret")
         if not fields:
             raise TypeError("reinterpret needs at least one field to change")
-        info = self.observable_info.copy()
-        for name, value in fields.items():
-            if not hasattr(info, name):
-                raise TypeError(f"{type(info).__name__} has no field {name!r}")
-            setattr(info, name, value)
+        info = self.observable_info.replace(**fields)
         if info.key == self.key:
             raise ValueError(
                 f"reinterpret({', '.join(fields)}) leaves the key unchanged; "

@@ -53,7 +53,7 @@ def test_from_collection_canonicalizes_a_metadata_copy():
     assert source.observable_info.name == "legacy_name"
     assert result[0].observable_info.name == "PSQ0_A1g_elab_0"
     assert result[0] is not source
-    assert result[0].data is source.data
+    assert np.shares_memory(result[0].data, source.data)
 
 
 def test_energy_mutators_invalidate_cached_metadata():

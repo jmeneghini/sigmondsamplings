@@ -4,6 +4,7 @@ import pickle
 
 import numpy as np
 import pytest
+from buffers import writable
 from correlator_data import ENS, OPS, ckey, observable, vev
 
 import slat.plotting as slp
@@ -22,6 +23,7 @@ from sigmondsamplings.correlators import (
     parse_operator,
 )
 from sigmondsamplings.data import SigmondData
+from sigmondsamplings.identity import SnapshotEditError
 from sigmondsamplings.info import EnsembleInfo, SamplingInfo
 from sigmondsamplings.plotting import CorrelatorPlotter, SeriesPlotter
 from sigmondsamplings.rcparams import rc_context
@@ -29,9 +31,10 @@ from sigmondsamplings.rcparams import rc_context
 PLAN = SamplingInfo("jackknife", 3)
 
 
-def data(buf, times):
+def data(buf, times, ensemble_info=ENS):
     return SigmondData.from_data(
-        np.asarray(buf), "C", PLAN, dim_names=("time",), coords={"time": times}, ensemble_info=ENS
+        np.asarray(buf), "C", PLAN, dim_names=("time",), coords={"time": times},
+        ensemble_info=ensemble_info,
     )
 
 
@@ -78,7 +81,7 @@ def test_transform_select_transform_keeps_original_basis(positions):
 @pytest.mark.parametrize("index", [(0, 0, 1, 0), (0, 0, 1, 1), (0, 0, 0, 0)])
 def test_invalid_diagnostics_do_not_pass(index):
     m = matrix()
-    m.values.data[index] = np.nan
+    writable(m.values)[index] = np.nan
     assert not m.check_hermitian().ok
     assert np.isnan(m.significance(1).values[index[1:3]])
 
@@ -109,8 +112,8 @@ def test_fractional_or_boolean_effective_arguments_rejected(argument):
 
 
 def test_sparse_forward_energy_needs_no_extent():
-    corr = data([[4] * 4, [2] * 4, [1] * 4], [1, 1000000000, 1000000001])
-    corr.observable_info.ensemble_info = EnsembleInfo("no_extent", 3)
+    corr = data([[4] * 4, [2] * 4, [1] * 4], [1, 1000000000, 1000000001],
+                ensemble_info=EnsembleInfo("no_extent", 3))
     np.testing.assert_allclose(effective_energy(corr).data, np.log(2))
 
 
@@ -149,19 +152,19 @@ def test_metadata_snapshot_refresh(tmp_path):
     loader = SigmondLoader(str(path), lazy=True)
     old = loader.correlators
     key = ckey(0, 0, 11)
-    loader.observables.obs.update(name=key.to_sigmond())
+    with pytest.raises(SnapshotEditError):  # loaded keys cannot change under a cached index
+        loader.observables.obs.update(name=key.to_sigmond())
     assert old.times == (1,) and old.get(ckey(0, 0, 1)).observable_info.time == 1
-    assert loader.refresh_correlators().times == (11,)
+    assert loader.refresh_correlators().times == (1,)
 
 
 def test_coverage_rejects_im_only_and_splits_directions():
-    bad = observable(ckey(0, 0, 1), np.ones(4), PLAN)
-    bad.observable_info.re_im = "im"
+    bad = observable(ckey(0, 0, 1), np.ones(4), PLAN).reinterpret(re_im="im")
     index = CorrelatorIndex.from_collection([bad])
     assert not index.coverage([OPS[0]]).values.any()
     assert index.available_bases([OPS[0]]) == []
     items = [observable(ckey(0, 0, 1), np.ones(4), PLAN), vev(OPS[0], np.ones(4), PLAN)]
-    items[1].observable_info.re_im = "im"
+    items[1] = items[1].reinterpret(re_im="im")
     assert (
         not CorrelatorIndex.from_collection(items)
         .coverage([OPS[0]], subtract_vev=True)

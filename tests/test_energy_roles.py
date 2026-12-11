@@ -4,6 +4,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from buffers import writable
+from sigmondsamplings.identity import SnapshotEditError
 from sigmondsamplings.energy_levels import (
     EnergyObsInfo, SHEnergyObsInfo, Particle, create_energy_obs_info, energy_obs_from_attrs,
 )
@@ -33,8 +35,7 @@ def test_single_hadron_authority_alias_and_legacy_projection():
     assert info.hadron == info.particle == "pi"
     assert info.ni_particles == () and not info.non_interacting
     assert info.particles == (Particle("pi", 0),)
-    info.psq = 2
-    info.particle = "K"
+    info = info.replace(psq=2, particle="K")
     assert info.hadron == "K" and info.particles == (Particle("K", 2),)
     with pytest.raises(AttributeError):
         info.particles = PARTS
@@ -149,11 +150,12 @@ def test_ranked_copies_use_stable_full_sample_order_and_preserve_buffers(collect
     for source, result in zip(original, ranked):
         assert source.observable_info.level_index is None
         assert result.observable_info is not source.observable_info
-        assert result.data is source.data
+        assert np.shares_memory(result.data, source.data)
         assert result.observable_info.name == result.observable_info.canonical_name
         np.testing.assert_array_equal(result.data, source.data)
-    ranked[0].observable_info.irrep = "E"
-    assert original[0].observable_info.irrep == "A1g"
+    with pytest.raises(SnapshotEditError):
+        ranked[0].observable_info.irrep = "E"
+    assert ranked[0].observable_info is not original[0].observable_info
 
 
 def test_ranks_group_by_exact_sector_and_ensemble():
@@ -180,15 +182,14 @@ def test_ranked_sector_address_collisions_remain_a_writer_error(tmp_path):
 def test_incomparable_or_ambiguous_ranking_rejects_without_mutation(case):
     samplings = [energy(2), energy(1)]
     info = samplings[1].observable_info
-    if case == "indices": info.level_index = 4
-    if case == "unknown": info.psq = None
-    if case == "nan": samplings[1].data[0] = np.nan
-    if case == "inf": samplings[1].data[0] = np.inf
-    if case == "complex": samplings[1].data = samplings[1].data.astype(complex)
-    if case == "mixed_type": info.energy_type = "ecm"
-    if case == "mixed_ref": info.ref_particle = "pi"
+    edits = dict(indices=dict(level_index=4), unknown=dict(psq=None), mixed_type=dict(energy_type="ecm"),
+                 mixed_ref=dict(ref_particle="pi"))
+    if case in edits: samplings[1] = samplings[1].with_observable_info(info.replace(**edits[case]))
+    if case == "nan": writable(samplings[1])[0] = np.nan
+    if case == "inf": writable(samplings[1])[0] = np.inf
+    if case == "complex": samplings[1] = samplings[1].with_data(samplings[1].data.astype(complex))
     if case == "rotation":
-        for sampling in samplings: sampling.observable_info.rot_idx = 2
+        samplings = [s.with_observable_info(s.observable_info.replace(rot_idx=2)) for s in samplings]
     if case == "sh": samplings[1] = samplings[1].with_observable_info(SHEnergyObsInfo(hadron="pi", psq=0, ensemble_info=ENS))
     if case == "ni": samplings[1] = samplings[1].with_observable_info(EnergyObsInfo(ni_particles=PARTS, non_interacting=True, ensemble_info=ENS))
     collection = SingleEnsembleEnergyCollection(samplings)
@@ -197,4 +198,4 @@ def test_incomparable_or_ambiguous_ranking_rejects_without_mutation(case):
     assert [sampling.observable_info for sampling in collection] == before
     if case == "indices":
         assert [s.observable_info.level_index for s in collection.with_level_indices(overwrite=True)] == [1, 0]
-        assert info.level_index == 4
+        assert samplings[1].observable_info.level_index == 4

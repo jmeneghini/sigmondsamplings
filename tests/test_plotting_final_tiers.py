@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
+from buffers import writable
 from test_plot_contracts import samples
 from test_plotting_correlators import _stack, fit_result
 from test_spectrum_plotter import spectrum
@@ -279,7 +280,7 @@ def test_sampling_backed_marker_is_immutable_snapshot(spectrum):
     for key, value in (("y", 50), ("ni_rank", 2), ("group", "other"), ("percentiles", (5, 95))):
         with pytest.raises(FrozenInstanceError):
             setattr(marker, key, value)
-    spectrum[0].data[:] = 50
+    writable(spectrum[0])[:] = 50
     assert (marker.y, marker.band, marker.hover_text) == old
 
 

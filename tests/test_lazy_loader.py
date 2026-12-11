@@ -21,6 +21,7 @@ import h5py
 import numpy as np
 import pytest
 
+from buffers import writable
 from sigmondsamplings.bins import SigmondBins
 from sigmondsamplings.energy_level_collection import SingleEnsembleEnergyCollection
 from sigmondsamplings.energy_levels import EnergyObsInfo
@@ -243,7 +244,7 @@ def test_copy_returns_eager_independent_object():
     c = s.copy()
     assert not isinstance(c, (LazySigmondSampling, LazySigmondBins))
     assert isinstance(c, SigmondSampling)
-    c.data[0] += 123.0
+    writable(c)[0] += 123.0
     assert c.data[0] != s.data[0]  # independent array
 
 

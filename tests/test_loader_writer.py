@@ -474,8 +474,8 @@ class TestWriteMode:
     def test_overwrite_removes_stale_complex_component(self, tmp_path):
         f = tmp_path / "complex_to_real.hdf5"
         original = self._sampling("representation_change")
-        original.data = original.data.astype(complex) + 3.0j
-        original.is_complex = True
+        original = original.with_data(original.data.astype(complex) + 3.0j)
+        assert original.is_complex
         replacement = self._sampling("representation_change", value=7.0)
         writer = SigmondWriter(create_backups=False)
         writer.write_hdf5(str(f), [original], group="samplings")

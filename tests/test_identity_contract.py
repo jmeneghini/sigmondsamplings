@@ -17,6 +17,7 @@ import warnings
 import h5py
 import numpy as np
 import pytest
+from buffers import writable
 
 from sigmondsamplings.correlators import CorrelatorObsInfo
 from sigmondsamplings.correlators.keys import CorrelatorAtTimeInfo
@@ -26,7 +27,7 @@ from sigmondsamplings.identity import (
     EnsembleKey,
     EstimateRef,
     NamedKey,
-    SnapshotEditWarning,
+    SnapshotEditError,
 )
 from sigmondsamplings.info import EnsembleInfo, ObservableInfo, SamplingInfo
 from sigmondsamplings.io.loader import SigmondLoader
@@ -199,7 +200,7 @@ def test_with_data_keeps_key_and_derives_a_new_ref():
     obs = sampling(1.0)
     new = obs.with_data(obs.data * 2)
     assert new.key == obs.key and new.estimate != obs.estimate
-    new.data[0] = -1.0
+    writable(new)[0] = -1.0
     assert obs.data[0] == 1.0
     assert obs.with_data(obs.data) == obs  # same numbers, same ref
     with pytest.raises(ValueError, match="shape"):
@@ -237,36 +238,51 @@ def test_named_gives_a_named_key():
     assert threshold.observable_info.latex_str == r"E_{K\pi}"
 
 
-# -- deprecation warnings -------------------------------------------------------
+# -- in-place edits from user code ------------------------------------------------
 
 
-def test_assigning_data_from_user_code_warns_and_rederives_the_ref():
+def test_assigning_or_writing_data_from_user_code_raises():
     obs = sampling(1.0)
-    before = obs.estimate
-    with pytest.warns(SnapshotEditWarning, match="with_data"):
+    before = (obs.estimate, obs.data.copy())
+    with pytest.raises(SnapshotEditError, match="with_data"):
         obs.data = obs.data * 3
-    assert obs.estimate != before
+    with pytest.raises(ValueError, match="read-only"):
+        obs.data[0] = 5.0
+    assert obs.estimate == before[0] and np.array_equal(obs.data, before[1])
 
 
-def test_lazy_data_assignment_warns_and_rederives_the_ref(tmp_path):
+def test_lazy_data_is_read_only_and_cannot_be_assigned(tmp_path):
     obs = SigmondLoader(str(write(tmp_path / "f.hdf5", [sampling(1.0)])), lazy=True).observables[0]
     before = obs.estimate
-    with pytest.warns(SnapshotEditWarning):
+    with pytest.raises(SnapshotEditError):
         obs.data = np.ones(21)
-    assert obs.estimate != before and obs.estimate.producer == "samples"
+    with pytest.raises(ValueError, match="read-only"):
+        obs.data[0] = 5.0
+    assert obs.estimate == before and obs.data[0] == 1.0
 
 
-def test_identity_setters_warn_from_user_code_only():
+def test_identity_setters_raise_from_user_code_only():
     info = ObservableInfo("x", ensemble_info=ENSEMBLE)
+    key = info.key
     for field, value in [("name", "y"), ("index", 2), ("re_im", "im"), ("irrep", "A1g")]:
-        with pytest.warns(SnapshotEditWarning, match=field):
+        with pytest.raises(SnapshotEditError, match=field):
             setattr(info, field, value)
-    with pytest.warns(SnapshotEditWarning, match="ensemble_info"):
+    with pytest.raises(SnapshotEditError, match="ensemble"):
         info.ensemble_info = EnsembleInfo("ens_B", 100)
+    assert info.key == key and isinstance(SnapshotEditError("x"), AttributeError)
     with warnings.catch_warnings():
-        warnings.simplefilter("error", SnapshotEditWarning)
-        info.ensemble_info = EnsembleInfo("ens_B", 100, num_bins=20)  # a description edit
+        warnings.simplefilter("error")
+        info.ensemble_info = EnsembleInfo("ens_A", 100, num_bins=20)  # a description edit
         info.latex_str = "x"  # presentation
         ObservableCollection([sampling(1.0)]).obs.replace(name="z")  # library-internal edit
         sampling(1.0).with_display(latex="y")
         sampling(1.0).copy()
+
+
+def test_info_replace_returns_a_changed_copy_and_leaves_the_original():
+    info = ObservableInfo("x", ensemble_info=ENSEMBLE)
+    renamed = info.replace(name="y", index=2)
+    assert (renamed.name, renamed.index) == ("y", 2) and (info.name, info.index) == ("x", 0)
+    assert renamed.key != info.key
+    with pytest.raises(TypeError, match="no field"):
+        info.replace(nonexistent=1)

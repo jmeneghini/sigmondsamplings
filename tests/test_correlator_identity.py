@@ -16,7 +16,7 @@ from sigmondsamplings.correlators import CorrelatorIndex, SinglePivot
 from sigmondsamplings.correlators.effective import effective_energy
 from sigmondsamplings.correlators.matrix import CorrelatorMatrix
 from sigmondsamplings.data import SigmondData
-from sigmondsamplings.identity import EnsembleKey, SnapshotEditWarning
+from sigmondsamplings.identity import EnsembleKey, SnapshotEditError
 from sigmondsamplings.info import EnsembleInfo, ObservableInfo, SamplingInfo
 from sigmondsamplings.io.loader import SigmondLoader
 from sigmondsamplings.io.writer import SigmondWriter
@@ -297,17 +297,17 @@ def test_version_1_at_records_load_as_point_infos():
 
 def test_point_keys_follow_component_and_ensemble_edits():
     info = PointObsInfo.of(SeriesInfo('{}'), "time", 2, ensemble_info=ENSEMBLE)
-    copy = info.copy()
-    with pytest.warns(SnapshotEditWarning, match="re_im"):
-        copy.re_im = "im"
+    with pytest.raises(SnapshotEditError, match="re_im"):
+        info.copy().re_im = "im"
+    copy = info.replace(re_im="im")
     assert copy.key.component == "im" and info.key.component == "re" and copy.name != info.name
     rebinned = EnsembleInfo(ENSEMBLE.name, 12, 8, 16, num_bins=6)
     copy = info.copy()
     copy.ensemble_info = rebinned
     assert copy.key == info.key  # the same ensemble ID: binning is sample context
-    other = info.copy()
-    with pytest.warns(SnapshotEditWarning, match="another ensemble"):
-        other.ensemble_info = EnsembleInfo("other", 12)
+    with pytest.raises(SnapshotEditError, match="another ensemble"):
+        info.copy().ensemble_info = EnsembleInfo("other", 12)
+    other = info.replace(ensemble_info=EnsembleInfo("other", 12))
     assert other.key.ensemble == EnsembleKey.of("other")
     assert other.key.family.ensemble == EnsembleKey.of("other")
 

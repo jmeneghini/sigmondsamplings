@@ -13,7 +13,7 @@ from numbers import Integral
 from pathlib import Path
 from typing import Any
 
-from .identity import EnsembleKey, InfoKey, NamedKey, ObservableKey, warn_snapshot_edit
+from .identity import EnsembleKey, InfoKey, NamedKey, ObservableKey, forbid_snapshot_edit
 
 logger = logging.getLogger(__name__)
 
@@ -708,7 +708,7 @@ class ObservableInfo:
     _IDENTITY_ATTRS: frozenset[str] = frozenset()  # set below, once SectorInfo exists
     """frozenset[str]: Attributes whose assignment changes :attr:`key`.
 
-    Assigning one from user code warns (:class:`SnapshotEditWarning`); use
+    Assigning one from user code raises :class:`SnapshotEditError`; use
     ``SigmondData.reinterpret`` or ``named`` instead. Subclasses extend it.
     """
 
@@ -721,16 +721,17 @@ class ObservableInfo:
         if role is not None and name not in self._COMPOSED_SETTABLE:
             raise AttributeError(f"{role.repr(self)} has no settable attribute {name!r}")
         if self._is_identity_attr(name):
-            warn_snapshot_edit(
-                f"setting {type(self).__name__}.{name} in place changes the observable's key; "
-                "use SigmondData.reinterpret(...) or .named(...), which return new snapshots"
+            forbid_snapshot_edit(
+                f"{type(self).__name__}.{name} is part of the observable's key and cannot be "
+                "set in place; use SigmondData.reinterpret(...) or .named(...), which return "
+                "new snapshots"
             )
         elif name == "ensemble_info":
             old = getattr(self, "ensemble_info", None)
             if old is not None and getattr(old, "name", None) != getattr(value, "name", None):
-                warn_snapshot_edit(
-                    f"setting {type(self).__name__}.ensemble_info to another ensemble changes "
-                    "the observable's key; use SigmondData.reinterpret(ensemble_info=...)"
+                forbid_snapshot_edit(
+                    f"moving a {type(self).__name__} to another ensemble changes the "
+                    "observable's key; use SigmondData.reinterpret(ensemble_info=...)"
                 )
         object.__setattr__(self, name, value)
         if role is not None and name == "ensemble_info":
@@ -985,6 +986,21 @@ class ObservableInfo:
     def latex_str(self, value: str):
         """Set LaTeX representation for plotting."""
         self._latex_str = value
+
+    def replace(self, **fields: Any) -> "ObservableInfo":
+        """A copy with ``fields`` changed; this info is untouched.
+
+        The info-level counterpart of :meth:`SigmondData.reinterpret`, for
+        building infos (``level.replace(energy_type="ecm")``). Identity fields
+        cannot be set in place, so this is how a variant of an info is made.
+        Fields are applied in the order given.
+        """
+        new = self.copy()
+        for name, value in fields.items():
+            if not hasattr(new, name):
+                raise TypeError(f"{type(new).__name__} has no field {name!r}")
+            setattr(new, name, value)
+        return new
 
     def copy(self):
         """Return a shallow copy, bypassing __init__ validation."""

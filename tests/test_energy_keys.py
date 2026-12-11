@@ -1,12 +1,11 @@
 """Typed energy keys (observable key design, step 4 part 1)."""
 import json
-import warnings
 
 import numpy as np
 import pytest
 
 from sigmondsamplings.energy_levels import EnergyObsInfo, Particle, SHEnergyObsInfo
-from sigmondsamplings.identity import EnsembleKey, SnapshotEditWarning
+from sigmondsamplings.identity import EnsembleKey, SnapshotEditError
 from sigmondsamplings.info import EnsembleInfo, SamplingInfo, SectorInfo
 from sigmondsamplings.io.loader import SigmondLoader
 from sigmondsamplings.io.writer import SigmondWriter
@@ -93,14 +92,13 @@ def test_rebinned_copies_and_both_estimates_share_an_energy_key():
 def test_an_unshifted_levels_assignment_is_an_association_and_a_shift_is_identity():
     level = sampling(ENERGIES["cm"][0]())
     info = level.observable_info.copy()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", SnapshotEditWarning)
-        info.ni_particles = PAIR
+    info.ni_particles = PAIR  # an association: settable in place
     assigned = level.with_observable_info(info)
     assert assigned.key == level.key and assigned.estimate == level.estimate
-    shifted = ENERGIES["shifted_cm"][0]()
-    with pytest.warns(SnapshotEditWarning, match="ni_particles"):
-        shifted.ni_particles = (Particle("K", 0), Particle("pi", 0))
+    original = ENERGIES["shifted_cm"][0]()
+    with pytest.raises(SnapshotEditError, match="ni_particles"):
+        original.ni_particles = (Particle("K", 0), Particle("pi", 0))
+    shifted = original.replace(ni_particles=(Particle("K", 0), Particle("pi", 0)))
     assert shifted.key.shift == (Particle("K", 0), Particle("pi", 0))
     assert shifted.key != ENERGIES["shifted_cm"][0]().key
 

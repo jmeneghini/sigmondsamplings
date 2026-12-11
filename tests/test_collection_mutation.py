@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from sigmondsamplings.energy_levels import EnergyObsInfo
-from sigmondsamplings.identity import SnapshotEditWarning
+from sigmondsamplings.identity import SnapshotEditError
 
 
 def test_replace_leaves_the_original_untouched(observables):
@@ -15,25 +15,31 @@ def test_replace_leaves_the_original_untouched(observables):
 
 
 def test_update_writes_through_to_the_original(observables):
-    with pytest.warns(SnapshotEditWarning, match="obs.update"):
+    observables.obs.update(latex_str="E")
+    assert set(observables.obs.latex_str) == {"E"}
+
+
+def test_an_update_that_changes_keys_raises_and_changes_nothing(observables):
+    before = [(s.key, s.estimate) for s in observables]
+    with pytest.raises(SnapshotEditError, match="obs.update"):
         observables.obs.update(name="renamed")
-    assert set(observables.obs.name) == {"renamed"}
+    with pytest.raises(SnapshotEditError, match="obs.update"):
+        observables.filter(name="junk_obs").obs.update(index=7)
+    assert [(s.key, s.estimate) for s in observables] == before
 
 
 def test_update_on_a_filtered_scope_reaches_the_parent(observables):
-    with pytest.warns(SnapshotEditWarning, match="obs.update"):
-        observables.filter(name="junk_obs").obs.update(index=7)
-    assert next(s.observable_info.index for s in observables if s.observable_info.name == "junk_obs") == 7
+    observables.filter(name="junk_obs").obs.update(latex_str="J")
+    assert next(s.observable_info.latex_str for s in observables if s.observable_info.name == "junk_obs") == "J"
 
 
 def test_update_accepts_the_same_value_forms_as_replace(observables):
-    with pytest.warns(SnapshotEditWarning, match="obs.update"):
-        observables.obs.update(name=lambda obs: f"x_{obs.name}")
-    assert all(name.startswith("x_") for name in observables.obs.name)
+    observables.obs.update(latex_str=lambda obs: f"x_{obs.name}")
+    assert all(label.startswith("x_") for label in observables.obs.latex_str)
 
-    with pytest.warns(SnapshotEditWarning, match="obs.update"):
-        observables.obs.update(index=list(range(len(observables))))
-    assert list(observables.obs.index) == list(range(len(observables)))
+    labels = [f"L{i}" for i in range(len(observables))]
+    observables.obs.update(latex_str=labels)
+    assert list(observables.obs.latex_str) == labels
 
 
 def test_update_rejects_a_mismatched_list_length(observables):
@@ -47,10 +53,12 @@ def test_update_rejects_an_empty_call(observables):
 
 
 def test_update_invalidates_the_shared_attr_cache(observables):
+    # Only presentation fields can be updated in place now; the cache must still
+    # be invalidated, so a cached value is recomputed after any update.
     assert observables.shared_attr("index") == 0
-    with pytest.warns(SnapshotEditWarning, match="obs.update"):
-        observables.obs.update(index=5)
-    assert observables.shared_attr("index") == 5
+    version = observables._mutation_version[0]
+    observables.obs.update(latex_str="A")
+    assert observables._mutation_version[0] > version
 
 
 # ---------------------------------------------------------------------------
@@ -122,32 +130,24 @@ def test_callables_see_the_original_rows_whatever_the_argument_order():
 
 
 def test_presentation_edits_keep_keys_and_estimates():
-    import warnings
-
-    from sigmondsamplings.identity import SnapshotEditWarning
-
     levels = _levels()
     before = [(s.key, s.estimate) for s in levels]
     pretty = levels.obs.replace(latex_str=r"E")
     assert [(s.key, s.estimate) for s in pretty] == before
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", SnapshotEditWarning)
-        levels.obs.update(latex_str=r"E")
+    levels.obs.update(latex_str=r"E")
     assert [(s.key, s.estimate) for s in levels] == before
 
 
-@pytest.mark.parametrize("method", ["replace", "update"])
+@pytest.mark.parametrize("method", ["replace", "rebind"])
 def test_identity_edits_give_new_keys_and_reinterpret_refs(method):
-    from sigmondsamplings.identity import SnapshotEditWarning
-
     levels = _levels()
     old = [(s.key, s.estimate) for s in levels]
     if method == "replace":
         edited = levels.obs.replace(energy_type="ecm")
     else:
-        with pytest.warns(SnapshotEditWarning, match="4 observable"):
+        with pytest.raises(SnapshotEditError, match="4 observable"):
             levels.obs.update(energy_type="ecm")
-        edited = levels
+        edited = levels.rebind(levels, levels.obs.replace(energy_type="ecm"))
     for row, (key, estimate) in zip(edited, old):
         assert row.key != key and row.key.frame == "cm"
         assert row.estimate != estimate and row.estimate.inputs == (estimate,)

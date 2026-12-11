@@ -37,8 +37,8 @@ def obs_named(collection, name: str):
 def test_filter_returns_a_view_over_the_same_observables(observables):
     """The premise of every scoped op: no split and rejoin is needed."""
     scope = observables.filter(name="junk_obs")
-    scope.obs.update(name="renamed")
-    assert "renamed" in names(observables)
+    scope.obs.update(latex_str="renamed")
+    assert "renamed" in set(observables.obs.latex_str)
 
 
 # ---------------------------------------------------------------------------

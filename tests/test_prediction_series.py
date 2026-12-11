@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from buffers import writable
 from sigmondsamplings import PredictionSeriesInfo
 from sigmondsamplings.energy_levels import EnergyObsInfo
 from sigmondsamplings.fitting.model_func import SigmondModelFunc
@@ -173,8 +174,8 @@ def test_metadata_hashing_never_reads_prediction_buffers_again():
     element=series.ts.elements.item()
     expected=hash(element)
     name=series[0].observable_info.name
-    series.data[:]=9
-    m.params[0].data[:]=8
+    writable(series)[:]=9
+    writable(m.params[0])[:]=8
     assert hash(element)==expected and series[0].observable_info.name==name
     with pytest.raises(FrozenInstanceError):
         element.series_id="0"*64
@@ -217,8 +218,8 @@ def test_shared_label_substitution_keeps_latex_braces_and_replaces_both_tokens()
 def test_nan_resamples_and_synthetic_predictions_are_wrapped_without_replacement():
     fit=result()
     fit.optimize_result=object()  # wrapping needs neither optimizer nor model
-    fit.theory[0].data[1:]=np.nan
-    fit.theory[1].data[2]=np.inf
+    writable(fit.theory[0])[1:]=np.nan
+    writable(fit.theory[1])[2]=np.inf
     before=np.stack([p.data.copy() for p in fit.theory])
     wrapped=fit.theory_series()
     np.testing.assert_array_equal(wrapped.data,before)
@@ -229,7 +230,7 @@ def test_nan_resamples_and_synthetic_predictions_are_wrapped_without_replacement
 def test_normalized_nan_payloads_produce_the_same_series_identifier():
     a=samp(values=(np.nan,1.,2.))
     b=samp(values=(np.nan,1.,2.))
-    b.data.view(np.uint64)[0]=0xfff8000000000042
+    writable(b).view(np.uint64)[0]=0xfff8000000000042
     assert _prediction_descriptor([a],[1],"time")==_prediction_descriptor([b],[1],"time")
 
 

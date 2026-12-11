@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 from pivot_data import spectrum
 
+from buffers import writable
+from sigmondsamplings.identity import SnapshotEditError
 from sigmondsamplings import PointObsInfo, EffectiveEnergyInfo
 from sigmondsamplings.correlators import CorrelatorObsInfo, SinglePivot
 from sigmondsamplings.correlators.effective import effective_energy
@@ -158,7 +160,7 @@ def test_inconsistent_explicit_sources_are_diagnosed(field):
                                     ensemble_info=changed.ensemble_info,
                                     sink_rotation=changed.sink_rotation, source_rotation=changed.source_rotation)
     elif field == "component":
-        changed.re_im = "im"
+        changed = changed.replace(re_im="im")
     else:
         changed = changed.with_rotation(None, None)
     infos[1, 0] = changed
@@ -179,10 +181,8 @@ def test_generic_series_snapshots_use_named_coordinates_and_are_immutable():
     assert a.element.source.coordinates == (("mode", "a"),)
     assert b.element.source.coordinates == (("mode", "b"),)
     assert a.element.sector_info == SectorInfo() and a.rot_idx is None
-    before = a.name
-    parent.name = "changed_parent"
-    parent.psq = 3
-    assert a.name == before
+    with pytest.raises(SnapshotEditError):
+        parent.name = "changed_parent"
     with pytest.raises(FrozenInstanceError):
         a.element.kind = "symmetric"
     with pytest.raises(FrozenInstanceError):
@@ -203,8 +203,10 @@ def test_at_coordinate_typed_values_labels_and_storage_names():
     assert PointObsInfo.of(element, "x", .125).time is None
     assert len(a.name.split("ID")[-1]) == 32
     assert a.name != PointObsInfo.of(element, "time", 8, index=1).name
-    with pytest.raises(ValueError, match="generated"):
+    with pytest.raises(SnapshotEditError):
         a.name = "renamed"
+    with pytest.raises(ValueError, match="generated"):
+        a.replace(name="renamed")
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
@@ -225,12 +227,10 @@ def test_known_target_is_a_snapshot_and_reconstructs_independent_energy_infos():
                                           rot_idx=1)
     target = EnergyTarget.from_energy(original)
     element = EffectiveEnergyInfo(SeriesInfo('{}'), target=target)
-    original.psq = 2
     one, two = element.energy, element.energy
     assert one is not two and one.psq == two.psq == 0 and one.rot_idx == 1
     assert one.level_index is None and one.energy_type == "elab"
-    one.psq = 3
-    assert two.psq == 0
+    assert one == two and one.replace(psq=3).psq == 3 and two.psq == 0
     assert element_from_record(element.to_record()) == element
 
 
@@ -389,7 +389,7 @@ def test_full_identity_persists_and_tampered_record_rejects(tmp_path):
 def test_source_components_distinguish_effective_cells_and_round_trip(tmp_path):
     _, _, diagonal, _ = rotated_series()
     complex_data = diagonal.to_complex()
-    complex_data.data.imag[...] = diagonal.data
+    writable(complex_data).imag[...] = diagonal.data
     real = effective_energy(complex_data.component("real"))
     imag = effective_energy(complex_data.component("imag"))
     assert real.infos[0, 0].element.source.re_im == "re"
@@ -430,7 +430,7 @@ def test_opaque_or_renamed_native_keys_do_not_claim_a_rotated_diagonal():
     unknown = info.name.replace("A1g_1", "A9_1")
     opaque = CorrelatorObsInfo(unknown, sink_rotation=binding, source_rotation=binding)
     assert opaque.native_key is None and opaque.rot_idx is None
-    info.name = unknown
+    info = info.replace(name=unknown)
     assert info.sink_rotation is None and info.source_rotation is None and info.rot_idx is None
 
 

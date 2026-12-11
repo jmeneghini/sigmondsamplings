@@ -54,7 +54,7 @@ def test_rename_dims_moves_coords(cube):
     r = cube.rename_dims(sink="row")
     assert r.dims == ("time", "row", "source")
     assert list(r.coords["row"]) == ["a", "b"]
-    assert r.data is cube.data
+    assert np.shares_memory(r.data, cube.data)
     with pytest.raises(ValueError):
         cube.rename_dims(sink="source")
     with pytest.raises(KeyError):

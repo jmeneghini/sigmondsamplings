@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import pytest
 
-from sigmondsamplings.identity import SnapshotEditWarning
+from sigmondsamplings.identity import SnapshotEditError
 from sigmondsamplings.info import SamplingInfo
 
 
 def test_filtered_update_invalidates_parent_shared_attr_cache(observables):
     assert observables.shared_attr("index") == 0
+    version = observables._mutation_version[0]
 
-    with pytest.warns(SnapshotEditWarning):
+    with pytest.raises(SnapshotEditError):
         observables.filter(name="junk_obs").obs.update(index=7)
+    assert observables.shared_attr("index") == 0
 
-    assert observables.shared_attr("index", default=None) is None
+    observables.filter(name="junk_obs").obs.update(latex_str="J")
+    assert observables._mutation_version[0] > version
 
 
 def test_filtered_view_cache_does_not_contaminate_parent(observables):

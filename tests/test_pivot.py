@@ -2,6 +2,7 @@ from copy import deepcopy
 
 import numpy as np
 import pytest
+from buffers import writable
 from pivot_data import spectrum
 
 from sigmondsamplings.correlators import (
@@ -171,7 +172,7 @@ def test_masks_canonicalization_and_ownership(tmp_path):
     meta.name = 'changed'
     assert p.ensemble_info.name != 'changed'
     metric = p.metric_eigenvalue_samples
-    metric.data[:] = 0
+    writable(metric)[:] = 0
     assert np.any(p.metric_eigenvalue_samples.data)
     p.write(tmp_path / 'pivot.hdf5')
     with pytest.raises(FileExistsError):
@@ -181,8 +182,8 @@ def test_masks_canonicalization_and_ownership(tmp_path):
     assert q.summary() == p.summary()
     np.testing.assert_array_equal(q.transformation, p.transformation)
     np.testing.assert_array_equal(q.rotate(m).values.data, p.rotate(m).values.data)
-    m.values.data[:, 0, 0] += 4j
-    m.values.data[:, 1, 0] = 99
+    writable(m.values)[:, 0, 0] += 4j
+    writable(m.values)[:, 1, 0] = 99
     canonical = _canonical(m)
     assert np.all(canonical.values.data[:, 0, 0].imag == 0)
     np.testing.assert_array_equal(canonical.values.data[:, 1, 0], original[:, 0, 1].conj())
@@ -217,7 +218,7 @@ def test_rotation_validation_and_connected_bins():
 
 def test_metric_resamples_and_invalid_diagnostics():
     m, _ = spectrum(noise=.001)
-    m.values.data[1, 0, 0, 2] = 0
+    writable(m.values)[1, 0, 0, 2] = 0
     with pytest.warns(PivotWarning, match='invalid samplings'):
         p = build(m)
     assert np.isnan(p.metric_eigenvalue_samples.data[:, 2]).all()
@@ -239,7 +240,7 @@ def test_overlaps_validation_and_stable_ties():
     assert list(z.coords['level']) == [op.coordinate for op in p.rotated_operators]
     np.testing.assert_allclose(z.data[..., 1], z.data[..., 0] * 2)
     for v in values.values():
-        v.data[:] = 0
+        writable(v)[:] = 0
     with pytest.raises(PivotError, match='row'):
         p.overlaps(values, normalize=True)
 
@@ -301,13 +302,13 @@ def test_offdiagonal_components_edges_invalid_and_zero_error():
     m, _ = spectrum(n=2)
     p = build(m)
     rot = p.rotate(m)
-    rot.values.data[:] = 0
-    rot.values.data[:, 0, 1] = rot.values.data[:, 1, 0] = 1
+    writable(rot.values)[:] = 0
+    writable(rot.values)[:, 0, 1] = writable(rot.values)[:, 1, 0] = 1
     result = p.off_diagonal_check(rot, times=[3])
     assert result.by_time.n_entries.item() == 2  # CN, including the zero Im part
     assert np.isinf(result.max_ratio)
     assert result.percent_beyond[4] == 50
-    rot.values.data[3, 0, 1, 1] = np.nan
+    writable(rot.values)[3, 0, 1, 1] = np.nan
     result = p.off_diagonal_check(rot, times=[3])
     assert result.by_time.n_invalid.item() == 1
     assert np.isnan(result.percent_beyond[1])
@@ -330,7 +331,7 @@ def test_plain_selected_labels_and_nonhermitian_transform():
     assert selected.operators == (OPS[0],)
     with pytest.raises(ValueError, match='unit selection'):
         m.transform(np.ones((3, 1)), [OPS[0]])
-    m.values.data[:, 1, 0] += 3j
+    writable(m.values)[:, 1, 0] += 3j
     m = m._replace(info=type(info)(OPS, False))
     T = np.array([[1, .5j], [0, 1], [1j, 0]])
     result = m.transform(T)
@@ -361,25 +362,25 @@ def test_persistence_overwrite_schema_and_inconsistent_fields(tmp_path):
 
 def test_phase_zero_and_real_sign():
     m, _ = spectrum(connected=True, vevs=True)
-    m.vevs.data[:] = 0
+    writable(m.vevs)[:] = 0
     with pytest.warns(PivotWarning, match='zero rotated VEV'):
         p = build(m)
     assert p.vev_rephased
     np.testing.assert_array_equal(p.column_phases, 1)
     p = build(m, numeric_type='real')  # RN's sign rule does not warn
     np.testing.assert_array_equal(p.column_phases, 1)
-    m.vevs.data[:] = -.1
+    writable(m.vevs)[:] = -.1
     p = build(m, numeric_type='real')
     assert np.all((p.transformation.T @ m.vevs.data)[:, 0] >= 0)
 
 
 def test_negative_normalization_and_zero_scale():
     m, _ = spectrum()
-    m.values.data[0, 0, 0] *= -1
+    writable(m.values)[0, 0, 0] *= -1
     with pytest.warns(PivotWarning, match='negative normalization'):
         p = build(m, norm_time=0)
     assert p.norm_diagonal[0] < 0
-    m.values.data[0, 0, 0] = 0
+    writable(m.values)[0, 0, 0] = 0
     with pytest.raises(PivotError, match='nonzero'):
         build(m, norm_time=0)
 
@@ -400,7 +401,7 @@ def test_sigma_bucket_equality_and_rn_component_count():
     resamples = np.tile([-1., 1.], 6)
     error = analyzer_for(m.sampling_info).error(np.r_[0., resamples])
     for t, sigma in zip(range(3, 7), range(1, 5)):
-        rot.values.data[t, 0, 1] = rot.values.data[t, 1, 0] = np.r_[sigma * error, resamples]
+        writable(rot.values)[t, 0, 1] = writable(rot.values)[t, 1, 0] = np.r_[sigma * error, resamples]
     result = p.off_diagonal_check(rot)
     assert result.summary()['n_entries'] == 4
     for sigma in range(1, 5):

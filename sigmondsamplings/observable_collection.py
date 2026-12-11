@@ -19,7 +19,7 @@ import lazy_loader as lazy
 import numpy as np
 
 from .data import SigmondData
-from .identity import derived_ref, duplicate_key_error, warn_snapshot_edit
+from .identity import derived_ref, duplicate_key_error, forbid_snapshot_edit
 from .sampling import SigmondSampling
 
 # ``pandas`` is only needed by ``to_dataframe``; defer it via lazy_loader so the
@@ -273,12 +273,12 @@ class AttributeAccessor:
         *same* observables, updating a filtered scope is visible in the collection
         it was filtered from.
 
-        An update that changes an observable's key warns
-        (:class:`~sigmondsamplings.identity.SnapshotEditWarning`): every holder of
-        that observable sees its identity change. Prefer
+        An update that would change an observable's key raises
+        :class:`~sigmondsamplings.identity.SnapshotEditError` and changes nothing:
+        every holder of that observable would see its identity change. Use
         ``parent.rebind(scope, scope.obs.replace(...))``, which returns a new
-        collection and leaves the original intact. The row's estimate ref becomes
-        a ``reinterpret`` ref of the old one, as :meth:`SigmondData.reinterpret` gives.
+        collection and leaves the original intact. Presentation fields such as
+        ``latex_str`` can still be updated in place.
 
         Args:
             **kwargs: Attribute-value pairs to set, as for :meth:`replace`.
@@ -293,8 +293,8 @@ class AttributeAccessor:
             if target is sampling.observable_info and clone.key != target.key:
                 rekeyed.append((sampling, sampling.estimate, clone.key))
         if rekeyed:
-            warn_snapshot_edit(
-                f"obs.update changes the key of {len(rekeyed)} observable(s) in place; use "
+            forbid_snapshot_edit(
+                f"obs.update would change the key of {len(rekeyed)} observable(s) in place; use "
                 "collection.rebind(scope, scope.obs.replace(...)), which returns a new collection",
                 depth=2,
             )

@@ -380,7 +380,8 @@ way:
 | `3d46618` | Step 4, part 2: derived arithmetic keys, operand keys and derived refs. |
 | `5f1d4a7` | Step 4, part 3: validated collection edits, `rebind` and `lookup`. |
 | `6bf066a` | Step 4, part 4: fit refs, fit-parameter keys and joint output ensembles. |
-| (uncommitted) | Step 5, part 1: points and derived results become composed `ObservableInfo`s. |
+| `6d5f2b7` | Step 5, part 1: points and derived results become composed `ObservableInfo`s. |
+| (uncommitted) | Step 5, part 2: in-place identity and sample edits raise; buffers are read-only. |
 
 Step 4 was split into four parts: energy keys, derived arithmetic, collection edits, and fits.
 The fit part needed no change to `fitting/model_func.py` or `fitting/result.py`.
@@ -535,6 +536,25 @@ the development environment.
       type. Their obs kinds and records are unchanged, so files written before still load.
     - A composed info refuses attributes other than its context fields, display label and
       ensemble description, and its sector comes from its key.
+12. **Setters retired (step 5, part 2).** The warnings of step 1 became errors with no
+    further warning period, as decided at the start of step 5.
+    - From code outside the library, setting an identity field of an info, moving an info to
+      another ensemble, assigning `SigmondData.data` (eager or lazy), and an `obs.update` that
+      would change keys all raise `SnapshotEditError`. It subclasses `AttributeError`, so code
+      that probes for read-only attributes keeps working. `SnapshotEditWarning` is still
+      importable but nothing emits it.
+    - Library code still edits objects it is building; the check looks at the calling module,
+      as the warning did. Editing the ensemble description to the same ensemble (a rebinning),
+      the display label, and analysis associations such as an unshifted level's
+      `ni_particles` remain allowed.
+    - `.data` returns a read-only view of the buffer, so writing into it raises `ValueError`.
+      No library code wrote into `.data`; tests that build fixtures in place use
+      `tests/buffers.py`.
+    - New `ObservableInfo.replace(**fields)` returns a changed copy. It is the info-level
+      counterpart of `SigmondData.reinterpret`, which now uses it, and the replacement for
+      editing a copied info.
+    - The step 0 tests `rename_keeps_set_membership` and `replaced_view_does_not_alias_samples`
+      now pass; their expected-failure markers are removed.
 
 ### Known gaps
 
@@ -560,6 +580,9 @@ the development environment.
   that `fitting/result.py` builds, keep buffer-derived refs.
 - **A model cannot yet declare an energy target for a parameter.** Parameters are
   `NamedKey`s; an energy key comes only from reinterpreting the output.
+- **The edit check is by calling module.** Code in `sigmondsamplings` or `slat` may still set
+  identity fields, so a library bug could still rekey a shared info in place. The `.data`
+  view is read-only, but the private buffer behind it is not.
 - **A `samp.replace` keeps the row's estimate ref.** Changing the sampling plan of a row with
   a buffer-derived ref does not derive a new ref.
 - **Collection queries still read info attributes.** `filter` and `group_by` work as before.

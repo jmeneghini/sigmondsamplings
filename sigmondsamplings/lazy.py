@@ -27,8 +27,8 @@ import h5py
 import numpy as np
 
 from .bins import SigmondBins
-from .data import SigmondData
-from .identity import EstimateRef, artifact_fingerprint, import_ref, warn_snapshot_edit
+from .data import SigmondData, _read_only
+from .identity import EstimateRef, artifact_fingerprint, forbid_snapshot_edit, import_ref
 from .info import ObservableInfo, SamplingInfo
 from .sampling import SigmondSampling
 
@@ -215,14 +215,13 @@ class LazyDataMixin:
     def data(self) -> np.ndarray:
         if self._data_cache is None:
             self._data_cache = self._coerce_and_validate(_read_record(self._record))
-        return self._data_cache
+        return _read_only(self._data_cache)
 
     @data.setter
     def data(self, value: np.ndarray) -> None:
-        # Materializing assignments (e.g. from in-place transforms) still work,
-        # with the same deprecation and new estimate as an eager assignment.
-        warn_snapshot_edit(
-            f"assigning {type(self).__name__}.data in place is deprecated; "
+        # Library code may still assign a materialized buffer; user code may not.
+        forbid_snapshot_edit(
+            f"{type(self).__name__}.data cannot be assigned in place; "
             "use .with_data(samples), which returns a new snapshot"
         )
         self._data_cache = value

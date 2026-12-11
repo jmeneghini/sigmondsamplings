@@ -1,4 +1,4 @@
-"""Observable keys, estimate references and snapshot-edit warnings.
+"""Observable keys, estimate references and snapshot-edit errors.
 
 Step 1 of ``docs/observable_key_design_handoff.md``. Identity is split in two:
 
@@ -24,7 +24,6 @@ import json
 import math
 import os
 import sys
-import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -40,12 +39,20 @@ fingerprints by absolute path, size and modification time instead.
 """
 
 
-class SnapshotEditWarning(FutureWarning):
-    """An in-place edit of identity or samples that will become an error.
+class SnapshotEditError(AttributeError):
+    """An in-place edit of an observable's identity or samples from outside the library.
 
-    Raised for assigning ``SigmondData.data`` and for setting identity fields on
-    an ``ObservableInfo`` from outside the library. Use ``with_data``,
-    ``reinterpret``, ``named`` or ``with_display``, which return new snapshots.
+    Raised for assigning ``SigmondData.data``, for setting identity fields on an
+    ``ObservableInfo`` and for an ``obs.update`` that changes keys. Use
+    ``with_data``, ``reinterpret``, ``named``, ``with_display`` or
+    ``collection.rebind``, which return new snapshots.
+    """
+
+
+class SnapshotEditWarning(FutureWarning):
+    """The warning these edits gave before they became :class:`SnapshotEditError`.
+
+    Nothing emits it any more; it is kept so that filters naming it still import.
     """
 
 
@@ -56,13 +63,13 @@ def _is_internal(module: str) -> bool:
     return any(module == pkg or module.startswith(pkg + ".") for pkg in _INTERNAL_PACKAGES)
 
 
-def warn_snapshot_edit(message: str, depth: int = 2) -> None:
-    """Warn if the frame ``depth`` levels above this call is outside the library.
+def forbid_snapshot_edit(message: str, depth: int = 2) -> None:
+    """Raise :class:`SnapshotEditError` if the frame ``depth`` levels up is outside the library.
 
     ``depth=2`` means the caller of the function that called this one, which is
     where an attribute assignment such as ``info.name = ...`` was written.
     Library code still edits fresh objects in place while building them; only
-    user code is warned.
+    user code is refused.
     """
     try:
         frame = sys._getframe(depth)
@@ -70,7 +77,7 @@ def warn_snapshot_edit(message: str, depth: int = 2) -> None:
         return
     if _is_internal(frame.f_globals.get("__name__", "")):
         return
-    warnings.warn(message, SnapshotEditWarning, stacklevel=depth + 1)
+    raise SnapshotEditError(message)
 
 
 # ---------------------------------------------------------------------------

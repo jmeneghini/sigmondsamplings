@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from buffers import writable
 from test_plotting_backends import stats
 from test_plotting_correlators import _stack, fit_result
 from test_plotting_shared import JACK, _series
@@ -26,7 +27,7 @@ __all__ = ["stats", "fit_result"]
 def test_batched_hover_matches_scalar_statistics(central, error_metric):
     data = _series()
     # The central values lie outside the CI; clipped offsets cannot recover it.
-    data.data[:, 0] = [10, -10, 20]
+    writable(data)[:, 0] = [10, -10, 20]
     with rc_context({"plot.central_metric": central, "plot.error_metric": error_metric,
                      "plot.confidence_level": 0.9}):
         expected = [f"x<br>time={t:g}: {estimate_hover_text(data[i])}"

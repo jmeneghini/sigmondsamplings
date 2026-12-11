@@ -8,6 +8,7 @@ import pytest
 from sigmondsamplings import DerivedElement, DerivedObsInfo
 from sigmondsamplings.bins import SigmondBins
 from sigmondsamplings.energy_levels import EnergyObsInfo, SHEnergyObsInfo
+from sigmondsamplings.identity import SnapshotEditError
 from sigmondsamplings.info import EnsembleInfo, ObservableInfo, SamplingInfo, SectorInfo
 from sigmondsamplings.io.loader import SigmondLoader
 from sigmondsamplings.io.writer import SigmondWriter
@@ -156,14 +157,17 @@ def test_snapshot_does_not_hold_live_input_metadata_and_frozen_elements_reject_e
     e = sampling()
     result = -e
     before = result.observable_info.name
-    e.observable_info.level_index = 9
+    with pytest.raises(SnapshotEditError):
+        e.observable_info.level_index = 9
     assert result.observable_info.name == before
     with pytest.raises(FrozenInstanceError):
         result.observable_info.derivation.operation = "other"
     with pytest.raises(AttributeError):
         result.observable_info.psq = 2
-    with pytest.raises(ValueError):
+    with pytest.raises(SnapshotEditError):
         result.observable_info.name = "fake"
+    with pytest.raises(ValueError, match="generated"):
+        result.observable_info.replace(name="fake")
 
 
 def test_explicit_reference_normalization_retains_energy_role_and_input_metadata():

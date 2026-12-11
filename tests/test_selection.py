@@ -120,8 +120,8 @@ def test_no_clauses_matches_everything(levels):
 
 def test_filtering_returns_a_view_not_a_copy(levels):
     """Relied on by the edit executor: mutating a scope reaches the parent."""
-    filter_collection(levels, contains="PSQ1").obs.update(index=9)
-    assert next(s.observable_info.index for s in levels if s.observable_info.psq == 1) == 9
+    filter_collection(levels, contains="PSQ1").obs.update(latex_str="E_9")
+    assert next(s.observable_info.latex_str for s in levels if s.observable_info.psq == 1) == "E_9"
 
 
 def test_spec_clause_needs_an_energy_collection(samplings_file, tmp_path):
