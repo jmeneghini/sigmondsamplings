@@ -1,0 +1,12 @@
+# Example mapped GI input. Replace file paths and sample IDs with real inputs.
+version = 1
+kind = "sigmond"
+basis_convention = "aligned"
+result_operators = ["isotriplet S=0 PSQ=1 A1 AVG 0"]
+
+[[terms]]
+file = "row1.hdf5"
+group = "bins"
+sample_ids = ["streamA:100", "streamA:104", "streamA:108"]
+operators = { "isotriplet S=0 PSQ=1 A1 AVG 0" = "isotriplet S=0 P=(0,0,1) A1_1 RAW 0" }
+coefficients = { "isotriplet S=0 PSQ=1 A1 AVG 0" = 1.0 }

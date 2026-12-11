@@ -10,6 +10,7 @@ from pathlib import Path
 
 import typer
 
+from .average import average
 from .edit import edit
 from .plot import CORRELATOR_PLOT_METHODS, GENERIC_PLOT_METHODS, MATRIX_PLOT_METHODS
 from .query import (
@@ -37,6 +38,7 @@ query_app = typer.Typer(
 app.add_typer(query_app, name="query")
 
 # Write-side commands share the root app alongside the query group.
+app.command()(average)
 app.command()(convert)
 app.command()(combine)
 app.command()(edit)

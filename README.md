@@ -527,3 +527,14 @@ python -m pytest tests/ --cov=sigmondsamplings --cov-report=html
 ## License
 
 This project is licensed under the MIT License - see the `LICENSE` file for details.
+
+### Correlator averaging
+
+`ss average raw.hdf5 -o averaged.hdf5 --normalise mean` averages equivalent
+rows/momentum directions within aligned bins or resampling draws. Normalization
+is required; complete basis/time coverage is checked, and different momentum
+orbits stay separate. Explicitly mapped BL/GI inputs use `--recipe` with
+[an averaging TOML](examples/average.toml). See [the averaging guide](docs/correlator_averaging.md)
+for the Python plan/reducer, sample alignment, output manifests and optional resampling.
+Raw producer formats belong in project adapters, which can use the public
+`write_averaged_matrices` output helper.

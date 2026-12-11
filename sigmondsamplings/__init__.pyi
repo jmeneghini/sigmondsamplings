@@ -522,3 +522,19 @@ from .arithmetic import (
 )
 
 from .predictions import PredictionSeriesInfo as PredictionSeriesInfo
+
+from .correlators.average import (
+    AveragingResult as AveragingResult,
+    AveragingReport as AveragingReport,
+    AveragingGroup as AveragingGroup,
+    average_matrices as average_matrices,
+    averaging_plan as averaging_plan,
+    averaged_operator as averaged_operator,
+)
+from .io.average import (
+    average_file as average_file,
+    write_averaged_matrices as write_averaged_matrices,
+)
+
+from .average_spec import SigmondAverageSpec as SigmondAverageSpec
+from .average_spec import SigmondAverageTermSpec as SigmondAverageTermSpec

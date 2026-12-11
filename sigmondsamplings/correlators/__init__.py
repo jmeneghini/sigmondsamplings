@@ -12,6 +12,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .average import AveragingResult as AveragingResult
+    from .average import AveragingReport as AveragingReport
+    from .average import AveragingGroup as AveragingGroup
+    from .average import average_matrices as average_matrices
+    from .average import averaging_plan as averaging_plan
+    from .average import averaged_operator as averaged_operator
     from .effective import EffectiveEnergyInfo as EffectiveEnergyInfo
     from .effective import EffectiveEnergyWarning as EffectiveEnergyWarning
     from .effective import effective_energy as effective_energy
@@ -68,6 +74,8 @@ from .operators import (
 )
 
 _LAZY = {
+    **dict.fromkeys(("AveragingResult", "AveragingReport", "AveragingGroup", "average_matrices",
+                     "averaging_plan", "averaged_operator"), "average"),
     **dict.fromkeys(("SinglePivot", "GEVPSolution", "NullSpaceCheck", "OffDiagonalCheck",
                      "PivotDiagnostics", "PivotError", "PivotSettings", "PivotWarning",
                      "solve_gevp"), "pivot"),
