@@ -381,7 +381,8 @@ way:
 | `5f1d4a7` | Step 4, part 3: validated collection edits, `rebind` and `lookup`. |
 | `6bf066a` | Step 4, part 4: fit refs, fit-parameter keys and joint output ensembles. |
 | `6d5f2b7` | Step 5, part 1: points and derived results become composed `ObservableInfo`s. |
-| (uncommitted) | Step 5, part 2: in-place identity and sample edits raise; buffers are read-only. |
+| `55d8258` | Step 5, part 2: in-place identity and sample edits raise; buffers are read-only. |
+| (uncommitted) | Step 5, part 3: research scripts migrated; `update_name`, `replace` and `SigmondData.ensemble_info` close the remaining in-place routes. |
 
 Step 4 was split into four parts: energy keys, derived arithmetic, collection edits, and fits.
 The fit part needed no change to `fitting/model_func.py` or `fitting/result.py`.
@@ -555,6 +556,45 @@ the development environment.
       editing a copied info.
     - The step 0 tests `rename_keeps_set_membership` and `replaced_view_does_not_alias_samples`
       now pass; their expected-failure markers are removed.
+13. **Research migration (step 5, part 3).**
+    - Two in-place routes ran through library code and so escaped part 2's check.
+      `EnergyObsInfo.update_name()` now raises from user code when it would rename, and
+      `SigmondData.ensemble_info = ...` raises when it would move to another ensemble.
+    - `EnergyObsInfo.replace` keeps a canonical name canonical, so
+      `level.reinterpret(energy_type="ecm")` renames `..._elab_0` to `..._ecm_0`.
+    - The edited research files live outside this repository. None of them is committed, and
+      copies of the originals are in the session scratchpad.
+      - NN_C103: `levels/scripts/create_kbfit_levels.py`,
+        `levels/scripts/build_levels_from_fullspectrum.py` and
+        `levels/notebooks/create_all_levels.ipynb`. These files are untracked in that
+        repository.
+      - Tetraquarks: `common_analysis_code/src/tetraquarks/get_data.py`, which also holds
+        earlier uncommitted edits.
+    - The recipe applied:
+
+      | Before | After |
+      | --- | --- |
+      | `new = deepcopy(obs)`; `new.observable_info.energy_type = t`; `update_name()`; `new.data = d` | `obs.reinterpret(energy_type=t, name=..., data=d)` |
+      | `new = deepcopy(obs)`; `new.data = 0 * new.data`; `new.data[i] = ...` | build `d = np.zeros_like(obs.data)`, then `obs.with_data(d)` |
+      | `info.name = "threshold_K_pi"`; `info.latex_str = ...` on an arithmetic result | `result.named("threshold_K_pi", latex=...)` |
+      | `samp.observable_info.name = p`; `samp.observable_info.latex_str = l` | `samp.reinterpret(name=p).with_display(latex=l)` |
+      | `samp.ensemble_info = other` | `samp.reinterpret(ensemble_info=other)` |
+      | `info = info.copy()`; `info.re_im = "im"` | `info = info.replace(re_im="im")` |
+
+    - Checks:
+      - `build_levels_from_fullspectrum.py` ran with `FutureWarning`s as errors. Its outputs
+        match the original script's run on the pre-step-5 library (`6bf066a`): the same 930
+        levels by name, key and samples, and the same non-interacting level YAML.
+      - `create_kbfit_levels.py` and the notebook are only compile-checked. They import
+        `kbfit.kmatrix` and `kbfit.kbproject`, which the installed kbfit no longer has.
+      - The tetraquark parser loaded both sectors with warnings as errors. Threshold naming
+        and `mrefL` were exercised.
+      - Three tetraquark paths fail for reasons that predate this work:
+        - The joblib sampling cache holds infos pickled before `_sector_info` existed, and it
+          fails on `6bf066a` too.
+        - `DecayChannelInfo.get_channel_latex_str` no longer exists in kbfit.
+        - `load_fit_results` passes `enable_caching`, which `SigmondLoader` no longer
+          accepts.
 
 ### Known gaps
 

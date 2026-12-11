@@ -385,7 +385,19 @@ class SigmondData:
 
     @ensemble_info.setter
     def ensemble_info(self, value: EnsembleInfo):
-        """Set ensemble info for the observable."""
+        """Replace the ensemble description; moving to another ensemble is refused.
+
+        A description of the same ensemble (another binning) is sample context
+        and may be set. Moving to another ensemble changes the key: from user
+        code it raises :class:`~sigmondsamplings.identity.SnapshotEditError`, as
+        on the info; use ``reinterpret(ensemble_info=...)``.
+        """
+        old = getattr(self.observable_info.ensemble_info, "name", None)
+        if old != getattr(value, "name", None):
+            forbid_snapshot_edit(
+                f"moving a {type(self).__name__} to another ensemble changes its key; "
+                "use .reinterpret(ensemble_info=...)"
+            )
         self.observable_info.ensemble_info = value
 
     # ------------------------------------------------------------------

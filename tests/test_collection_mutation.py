@@ -73,8 +73,19 @@ def _energy_info(**kwargs) -> EnergyObsInfo:
 
 def test_update_name_builds_the_canonical_name():
     info = _energy_info()
-    assert info.update_name() is True
-    assert info.name == "PSQ0_A1g_elab_0"
+    with pytest.raises(SnapshotEditError, match="canonical_name"):
+        info.update_name()  # a rename from user code is an in-place identity edit
+    assert info.name == "orig"
+    assert info.replace(name=info.canonical_name).name == "PSQ0_A1g_elab_0"
+    canonical = info.replace(name="PSQ0_A1g_elab_0")
+    assert canonical.update_name() is True  # nothing to rename
+
+
+def test_replace_keeps_a_canonical_name_canonical():
+    level = _energy_info(name="PSQ0_A1g_elab_0")
+    assert level.replace(energy_type="ecm").name == "PSQ0_A1g_ecm_0"
+    assert _energy_info().replace(energy_type="ecm").name == "orig"
+    assert level.replace(energy_type="ecm", name="mine").name == "mine"
 
 
 def test_update_name_raises_on_incomplete_attrs_by_default():

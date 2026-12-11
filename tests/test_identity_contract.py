@@ -286,3 +286,12 @@ def test_info_replace_returns_a_changed_copy_and_leaves_the_original():
     assert renamed.key != info.key
     with pytest.raises(TypeError, match="no field"):
         info.replace(nonexistent=1)
+
+
+def test_moving_a_sampling_to_another_ensemble_in_place_raises():
+    obs = sampling(1.0)
+    with pytest.raises(SnapshotEditError, match="reinterpret"):
+        obs.ensemble_info = EnsembleInfo("ens_B", 100)
+    assert obs.key.ensemble == EnsembleKey.of(ENSEMBLE)
+    obs.ensemble_info = EnsembleInfo(ENSEMBLE.name, 100, num_bins=20)  # a rebinned description
+    assert obs.key.ensemble == EnsembleKey.of(ENSEMBLE)

@@ -1043,6 +1043,12 @@ class EnergyObsInfo(ObservableInfo):
             ``False``, log a warning and keep the existing name - used by bulk
             edits, where one unnameable observable must not abort the whole pass.
 
+        Called from outside the library, a rename raises
+        :class:`~sigmondsamplings.identity.SnapshotEditError` like any other
+        in-place identity edit: use ``info.replace(name=info.canonical_name)``.
+        :meth:`replace` and ``SigmondData.reinterpret`` keep a canonical name
+        canonical on their own.
+
         Returns
         -------
         bool
@@ -1054,13 +1060,37 @@ class EnergyObsInfo(ObservableInfo):
             If the attributes are too incomplete to name and ``strict`` is ``True``.
         """
         try:
-            self.name = self.canonical_name
+            canonical = self.canonical_name
         except ValueError as exc:
             if strict:
                 raise
             logger.warning(f"Keeping name {self.name!r}: {exc}")
             return False
+        if canonical != self.name:
+            from .identity import forbid_snapshot_edit
+
+            forbid_snapshot_edit(
+                f"update_name would rename {self.name!r} in place; "
+                "use info.replace(name=info.canonical_name)"
+            )
+            self.name = canonical
         return True
+
+    def replace(self, **fields: Any) -> "EnergyObsInfo":
+        """A copy with ``fields`` changed; a canonical name follows the new fields.
+
+        A level named by :attr:`canonical_name` keeps a canonical name, so
+        ``level.replace(energy_type="ecm")`` is renamed from ``..._elab_0`` to
+        ``..._ecm_0``. Pass ``name`` to choose the name yourself.
+        """
+        try:
+            follows = "name" not in fields and self.name == self.canonical_name
+        except ValueError:
+            follows = False
+        new = super().replace(**fields)
+        if follows:
+            new.update_name(strict=False)
+        return new
 
     def __eq__(self, other):
         """Compare for equality, including the energy-specific attributes."""
