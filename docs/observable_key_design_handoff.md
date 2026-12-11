@@ -49,11 +49,11 @@ regression cases.
 | Two `EnsembleInfo` values can compare equal and hash differently, because equality ignores lattice extents and the hash includes them. A set keeps both. | Keys hold only the canonical `EnsembleKey`. Descriptions are validated against it. |
 | A metadata-only view shares a writable sample buffer. Writing into a copy made by `obs.replace(name=...)` changes the original's samples. | Sample buffers are read-only. New samples make a new snapshot. |
 
-The relevant entry points are [info equality and hashing](../sigmondsamplings/info.py#L761),
+The relevant entry points are [info equality and hashing](../sigmondsamplings/observables/info.py#L480),
 [collection construction](../sigmondsamplings/observable_collection.py#L334), [component
 grouping](../sigmondsamplings/io/loader.py#L425), [matrix
 export](../sigmondsamplings/correlators/matrix.py#L1145), [ensemble equality and
-hashing](../sigmondsamplings/info.py#L451), and [metadata-only
+hashing](../sigmondsamplings/observables/context.py#L445), and [metadata-only
 views](../sigmondsamplings/data.py#L421).
 
 ### Alternatives considered
@@ -130,8 +130,8 @@ and treats missing fields as part of the stored value. Filtering uses directiona
 against supplied fields. Enrichment combines compatible knowledge and produces a new key. A
 correlator's sector summary contains fields known and equal at both endpoints. Queries such as
 `filter(irrep="A1g", psq=0)` use that summary. Endpoint-specific filters can inspect `sink` and
-`source` directly. [Current physical facets](../sigmondsamplings/info.py#L809) · [Energy
-collection helpers](../sigmondsamplings/energy_level_collection.py#L341)
+`source` directly. [Current physical facets](../sigmondsamplings/observables/info.py#L371) · [Energy
+collection helpers](../sigmondsamplings/energy/collection.py#L341)
 
 For a spectrum energy, retain the existing `energy_type`, `level_index`, particle, and reference
 queries through projections. A noninteracting assignment associated with an ordinary energy is a
@@ -147,7 +147,7 @@ native part even when a complete Python value projects to a single native Re rec
 
 ### Existing types
 
-Several frozen, versioned types in [metadata.py](../sigmondsamplings/metadata.py) already
+Several frozen, versioned types in [series.py](../sigmondsamplings/observables/series.py) already
 implement parts of the first key types, and 17 library and test files use them. Evolve them
 instead of building a parallel hierarchy. Step numbers refer to the [implementation
 sequence](#implementation-sequence).
@@ -262,7 +262,8 @@ Use a single metadata codec for HDF5 eager and lazy paths, the existing legacy s
 and the writer. Reuse the existing immutable operator and correlator values where they match the
 native contract. The pure-Python HDF5 path should continue to work independently of compiled
 Sigmond bindings. Compare the codec against real Sigmond input and output in parity tests.
-[Current key types](../sigmondsamplings/correlators/keys.py) · [HDF5
+[Sigmond correlator descriptors](../sigmondsamplings/correlators/native_keys.py) ·
+[Scientific correlator keys](../sigmondsamplings/correlators/observable_keys.py) · [HDF5
 layout](sigmond_hdf5_structure.md) · [Reference test harness](../tests/sigmond_oracle.py)
 
 | Native case | Reader, lookup, or writer rule |
@@ -321,7 +322,7 @@ needs only `NativeObservableKey` and can start alongside step 1.
 | 1. Identity contract (done: `c52f0e4`) | Add `EnsembleKey`, the key types built from the existing frozen types, and the `EstimateRef` derivation for imports and user-supplied samples. Give each existing info class computed `.key` and `.estimate` adapters, and rename the native `.key` to `.native_key`. Switch `SigmondData` identity and the collection operations in [observable_collection.py](../sigmondsamplings/observable_collection.py) to (key, estimate). Add `with_data`, `named`, and `reinterpret`. Start warnings on `.data` assignment and on setters of identity fields. | The dropped-estimate and ensemble-hash tests pass. The rename test passes through the snapshot methods. In-place setters still carry the hazard, with a warning, until step 5. Loading one file twice gives equal `SigmondData`. Rebinned data shares a key. `+` concatenates, and dictionary conversion raises on a duplicate key. |
 | 2. Canonical native records (done: `a43c14f`) | Add immutable native component keys and one pairing routine. Route the existing [loader](../sigmondsamplings/io/loader.py), [writer](../sigmondsamplings/io/writer.py), and [metadata table](../sigmondsamplings/io/obsmeta.py) through them while adapting the current constructors. Read version-1 element records. | The simplicity-flag pairing test passes. Eager/lazy pairing agrees. Long/short fixtures, lone Im, duplicate components, and legacy attrs have regression coverage. Discovery reads no samples. |
 | 3. Correlator path (done: `e018564`, `b394bd8`, `2f88838`) | Add family and point keys, operator qualification, `OverlapKey`, and derived pivot IDs. Route the [index](../sigmondsamplings/correlators/index.py), [matrix](../sigmondsamplings/correlators/matrix.py), [pivot](../sigmondsamplings/correlators/pivot.py), and [time-series view](../sigmondsamplings/time_series.py) through one cell metadata path. Retire `AtObsInfo` and the array infos. | The matrix-export test passes. Native import → matrix → pivot diagonal → selection → export preserves both endpoint bindings, source time, component, and refs. Two pivots solved from different data get different IDs, and re-solving one input reproduces its ID. Two pivots with identical native labels coexist in Python, with deterministic ambiguity and export diagnostics. |
-| 4. Energy path, fits, and arithmetic (done: `abed502`, `3d46618`, `5f1d4a7`, `6bf066a`) | Derived and prediction series already have family keys from step 3. Map [energy metadata](../sigmondsamplings/energy_levels.py), [collection queries](../sigmondsamplings/observable_collection.py), fit outputs, derived arithmetic, and [PyCalQ import](../sigmondsamplings/io/pycalq.py) onto typed keys and snapshots. Add fit refs, including the persisted-run-ID fallback. Retain existing constructor and accessor spellings as adapters during migration. | Single hadrons, CM/lab energies, shifted and normalized levels, `qcmsq`, and particle assignments round-trip. Two fits of one target on one ensemble survive in one collection. A multi-ensemble fit's outputs carry a joint `EnsembleKey`. Scoped edits have explicit ownership, failed batches leave the original intact, and presentation edits preserve identities. |
+| 4. Energy path, fits, and arithmetic (done: `abed502`, `3d46618`, `5f1d4a7`, `6bf066a`) | Derived and prediction series already have family keys from step 3. Map [energy metadata](../sigmondsamplings/energy/levels.py), [collection queries](../sigmondsamplings/observable_collection.py), fit outputs, derived arithmetic, and [PyCalQ import](../sigmondsamplings/io/pycalq.py) onto typed keys and snapshots. Add fit refs, including the persisted-run-ID fallback. Retain existing constructor and accessor spellings as adapters during migration. | Single hadrons, CM/lab energies, shifted and normalized levels, `qcmsq`, and particle assignments round-trip. Two fits of one target on one ensemble survive in one collection. A multi-ensemble fit's outputs carry a joint `EnsembleKey`. Scoped edits have explicit ownership, failed batches leave the original intact, and presentation edits preserve identities. |
 | 5. Native integration and migration (done, see deviations 11–14) | Fold `PointObsInfo` and the other key-bearing info classes into the composed `ObservableInfo`. Run the real and complex Sigmond cases, exercise older files and CLI workflows, and document the move from write-through `obs.update` and in-place edits to the snapshot methods. After the warning period, remove the `.data` setter and mark buffers read-only. Retire the legacy setters and internal equality paths. | The rename test passes with setters removed, and the buffer-alias test passes. Sigmond reads Python output in each exercised native mode and Python reads Sigmond output. Existing energy notebooks keep their filters and groupings. The active research code paths listed under [Tradeoffs](#tradeoffs-and-open-decisions) run without warnings. Any unsupported native capability is documented next to its fixture or validation rule. |
 
 ### Verification checklist

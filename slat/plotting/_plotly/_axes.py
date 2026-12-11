@@ -194,17 +194,32 @@ class PlotlyAxes(Axes):
         self._add(trace, native)
 
     def _points(
-        self, x, y, *, color, markersize, marker, label, alpha, zorder, hover, fill, native
+        self, x, y, *, color, markersize, marker, label, alpha, zorder, hover, fill, edgecolor,
+        native,
     ) -> None:
         import plotly.graph_objects as go
 
-        trace = go.Scatter(
+        # matplotlib's ``rasterized`` maps to a WebGL trace: a canvas, so a
+        # static export embeds it as a bitmap. WebGL draws above every SVG
+        # trace and takes no zorder.
+        native = dict(native or {})
+        webgl = native.pop("rasterized", False)
+        entry = self._entry(label, zorder, _Z_LINE)
+        if webgl:
+            entry.pop("zorder")
+        trace = (go.Scattergl if webgl else go.Scatter)(
             x=x,
             y=y,
             mode="markers",
-            marker=_marker_spec(marker, fill, _size(markersize, "markersize"), _color(color, alpha)),
+            marker=_marker_spec(
+                marker,
+                fill,
+                _size(markersize, "markersize"),
+                _color(color, alpha),
+                edgecolor=_color(edgecolor, alpha),
+            ),
             opacity=_opacity(color, alpha),
-            **self._entry(label, zorder, _Z_LINE),
+            **entry,
             **self._hover(hover),
         )
         self._add(trace, native)

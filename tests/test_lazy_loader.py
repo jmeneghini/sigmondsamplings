@@ -15,18 +15,21 @@ Run with:  python -m pytest tests/test_lazy_loader.py -v
 
 from __future__ import annotations
 
+import pickle
 from pathlib import Path
 
 import h5py
 import numpy as np
 import pytest
-
 from buffers import writable
+
+import sigmondsamplings as ss
 from sigmondsamplings.bins import SigmondBins
 from sigmondsamplings.energy_level_collection import SingleEnsembleEnergyCollection
 from sigmondsamplings.energy_levels import EnergyObsInfo
-from sigmondsamplings.lazy import LazySigmondBins, LazySigmondSampling
+from sigmondsamplings.io import lazy as io_lazy
 from sigmondsamplings.io.loader import SigmondLoader
+from sigmondsamplings.lazy import LazySigmondBins, LazySigmondSampling
 from sigmondsamplings.sampling import SigmondSampling
 
 DATA_DIR = Path(__file__).parent / "data"
@@ -34,6 +37,15 @@ CORR_HDF5 = DATA_DIR / "corr_matrix_samplings.hdf5"        # complex samplings (
 ENERGY_HDF5 = DATA_DIR / "energy_levels_samplings.hdf5"    # real scalar samplings
 BINS_HDF5 = DATA_DIR / "tetraquark_bins.hdf5"              # complex bins
 PION_SMP = DATA_DIR / "energy_samplings_pion.smp"          # fstream
+
+
+def test_legacy_lazy_imports_and_pickle_globals():
+    assert ss.lazy is io_lazy
+    for name in ("HDF5ObservableRecord", "LazySigmondSampling", "LazySigmondBins"):
+        expected = getattr(io_lazy, name)
+        assert getattr(ss, name) is expected
+        # A protocol-0 GLOBAL opcode records the legacy module path.
+        assert pickle.loads(f"csigmondsamplings.lazy\n{name}\n.".encode("ascii")) is expected
 
 
 @pytest.fixture

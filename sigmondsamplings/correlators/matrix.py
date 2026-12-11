@@ -44,15 +44,22 @@ import xarray as xr
 
 from ..bins import _block_resample
 from ..data import SigmondData, _kind_cls
-from ..identity import EstimateRef, buffer_digest, derived_ref
-from ..info import EnsembleInfo, ObservableInfo, SamplingInfo
-from ..lazy import materialize, stack_data
-from .keys import CorrelatorAtTimeInfo, CorrelatorInfo, CorrelatorMatrixInfo, KeyForm, VEVInfo
+from ..io.lazy import materialize, stack_data
+from ..observables.context import EnsembleInfo, SamplingInfo
+from ..observables.identity import EstimateRef, buffer_digest, derived_ref
+from ..observables.info import ObservableInfo
+from .native_keys import (
+    CorrelatorAtTimeInfo,
+    CorrelatorInfo,
+    CorrelatorMatrixInfo,
+    KeyForm,
+    VEVInfo,
+)
 from .observables import CorrelatorObsInfo, VEVObsInfo
 from .operators import GenIrrepOperator, Operator, _int
 
 if TYPE_CHECKING:
-    from ..metadata import RotationBinding
+    from ..observables.series import RotationBinding
 
 __all__ = [
     "CorrelatorMatrix",

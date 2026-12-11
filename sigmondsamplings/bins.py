@@ -24,7 +24,8 @@ import numpy as np
 
 from .analysis import NonlinearBinsWarning
 from .data import SigmondData
-from .info import EnsembleInfo, ObservableInfo, SamplingInfo
+from .observables.context import EnsembleInfo, SamplingInfo
+from .observables.info import ObservableInfo
 from .sampling import SigmondSampling
 
 # ---------------------------------------------------------------------------
@@ -237,7 +238,7 @@ class SigmondBins(SigmondData):
 
     def _resampled(self, buf: np.ndarray, sampling_info: SamplingInfo, suffix: str):
         from .arithmetic import DerivedObsInfo, arithmetic_info
-        from .metadata import PointObsInfo
+        from .observables.series import PointObsInfo
 
         def result_info(info):
             if isinstance(info, (DerivedObsInfo, PointObsInfo)):

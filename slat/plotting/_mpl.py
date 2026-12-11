@@ -65,14 +65,21 @@ class MatplotlibAxes(Axes):
         self._ax.plot(x, y, **kwargs)
 
     def _points(
-        self, x, y, *, color, markersize, marker, label, alpha, zorder, hover, fill, native
+        self, x, y, *, color, markersize, marker, label, alpha, zorder, hover, fill, edgecolor,
+        native,
     ) -> None:
         # `markersize` is a diameter in points; scatter wants an area. With
         # facecolors="none", scatter takes `color` as the edge color only.
+        edge = {}
+        if edgecolor is not None:
+            from matplotlib import rcParams
+
+            edge = {"edgecolors": edgecolor, "linewidths": rcParams["lines.markeredgewidth"]}
         kwargs = _merge(
             {
                 "color": color,
                 "facecolors": None if fill else "none",
+                **edge,
                 "s": None if markersize is None else markersize**2,
                 "marker": marker,
                 "label": label,

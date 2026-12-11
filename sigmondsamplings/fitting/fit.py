@@ -35,8 +35,9 @@ import numpy as np
 
 from ..analysis import analyzer_for
 from ..data import SigmondData
-from ..identity import EnsembleKey, EstimateRef, buffer_digest, derived_ref
-from ..info import INDEP_ENSEMBLE, EnsembleInfo, ObservableInfo, SamplingInfo
+from ..observables.context import INDEP_ENSEMBLE, EnsembleInfo, SamplingInfo
+from ..observables.identity import EnsembleKey, EstimateRef, buffer_digest, derived_ref
+from ..observables.info import ObservableInfo
 from ..plotting import SamplingPlotter
 from ..sampling import SigmondSampling
 from ..stats import SamplingStats

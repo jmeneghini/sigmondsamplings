@@ -8,9 +8,16 @@ from numbers import Real
 
 import numpy as np
 
-from .info import INDEP_ENSEMBLE, ObservableInfo, SectorInfo
-from .metadata import (
-    VERSION, EnergyTarget, PointObsInfo, _scalar, _version, identity_json, observable_record,
+from .observables.context import INDEP_ENSEMBLE, SectorInfo
+from .observables.info import ObservableInfo
+from .observables.series import (
+    VERSION,
+    EnergyTarget,
+    PointObsInfo,
+    _scalar,
+    _version,
+    identity_json,
+    observable_record,
 )
 
 
@@ -50,8 +57,8 @@ class PredictionSeriesInfo:
 
     def series_key(self, ensemble):
         """The :class:`~.keys.PredictionSeriesKey` on ``ensemble``; ``target`` is in the ID."""
-        from .identity import EnsembleKey
-        from .keys import PredictionSeriesKey
+        from .observables.identity import EnsembleKey
+        from .observables.keys import PredictionSeriesKey
 
         return PredictionSeriesKey(EnsembleKey.of(ensemble), self.series_id, self.dim,
                                    self.sector_info)

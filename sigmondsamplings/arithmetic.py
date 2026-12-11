@@ -9,10 +9,16 @@ from numbers import Integral, Real
 
 import numpy as np
 
-from .identity import EnsembleKey, canonical, digest
-from .info import INDEP_ENSEMBLE, ComposedInfoView, ObservableInfo, SectorInfo, register_obs_kind
-from .metadata import (
-    VERSION, PointObsInfo, _json, _version, generated_name, identity_json,
+from .observables.context import INDEP_ENSEMBLE, SectorInfo
+from .observables.identity import EnsembleKey, canonical, digest
+from .observables.info import ComposedInfoView, ObservableInfo, register_obs_kind
+from .observables.series import (
+    VERSION,
+    PointObsInfo,
+    _json,
+    _version,
+    generated_name,
+    identity_json,
 )
 
 
@@ -99,8 +105,8 @@ class DerivedElement:
 
     def series_key(self, ensemble):
         """The :class:`~.keys.DerivedSeriesKey` of this derivation on ``ensemble``."""
-        from .identity import EnsembleKey
-        from .keys import DerivedSeriesKey
+        from .observables.identity import EnsembleKey
+        from .observables.keys import DerivedSeriesKey
 
         return DerivedSeriesKey(EnsembleKey.of(ensemble), self.operation, self.operands,
                                 self.sector_info, self.time_offset, self.time_extent)
@@ -153,7 +159,7 @@ class _DerivedRole:
 
     @staticmethod
     def validate(info):
-        from .keys import DerivedKey
+        from .observables.keys import DerivedKey
 
         key, derivation = info._okey, info._association
         if not isinstance(key, DerivedKey):
@@ -242,14 +248,14 @@ class DerivedObsInfo(metaclass=ComposedInfoView):
 
     @staticmethod
     def key_type():
-        from .keys import DerivedKey
+        from .observables.keys import DerivedKey
 
         return DerivedKey
 
     @staticmethod
     def create(derivation, *, ensemble_info=INDEP_ENSEMBLE, latex_str=None, ensemble_key=None,
                index=0, op_type="n", re_im="re"):
-        from .keys import DerivedKey
+        from .observables.keys import DerivedKey
 
         if not isinstance(derivation, DerivedElement):
             raise TypeError("derivation must be a DerivedElement")
@@ -292,8 +298,8 @@ class DerivedObsInfo(metaclass=ComposedInfoView):
 
 
 def _register_derived_role():
-    from .info import register_info_role
-    from .keys import DerivedKey
+    from .observables.info import register_info_role
+    from .observables.keys import DerivedKey
 
     register_info_role(DerivedKey, _DerivedRole)
 
@@ -354,6 +360,6 @@ def arithmetic_ref(operation, params, refs, selector=None):
 
     The ref never hashes result samples; ``selector`` names a cell of an array result.
     """
-    from .identity import derived_ref
+    from .observables.identity import derived_ref
 
     return derived_ref(operation, refs, params, selector)

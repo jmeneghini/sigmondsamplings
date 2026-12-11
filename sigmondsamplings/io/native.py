@@ -36,7 +36,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from ..correlators.keys import CorrelatorAtTimeInfo, CorrelatorInfo, VEVInfo
+from ..correlators.native_keys import CorrelatorAtTimeInfo, CorrelatorInfo, VEVInfo
 from ..correlators.operators import OPERATOR_TAGS, operator_from_xml
 
 logger = logging.getLogger(__name__)
@@ -377,7 +377,7 @@ def native_key_for(info, component: Component | None = None) -> NativeObservable
 def info_for_native(native: NativeObservableKey, ensemble_info):
     """The ObservableInfo a record key decodes to, before any SS metadata."""
     from ..correlators.observables import CorrelatorObsInfo, VEVObsInfo, observable_info_for
-    from ..info import ObservableInfo
+    from ..observables.info import ObservableInfo
 
     if native.kind == "named":
         return ObservableInfo(native.name, native.index, native.op_type, native.component, ensemble_info)
@@ -401,7 +401,7 @@ def decode_metadata(info, attrs: Mapping[str, Any] | None):
     """
     result = _decode_metadata(info, attrs)
     if attrs and attrs.get("ensemble_key") is not None:
-        from ..identity import EnsembleKey
+        from ..observables.identity import EnsembleKey
 
         if result is info:
             result = info.copy()
@@ -418,12 +418,13 @@ def _decode_metadata(info, attrs: Mapping[str, Any] | None):
     files, fstream) keep their native classification; legacy flat sector attrs
     and explicit ``latex_str`` annotations are still read.
     """
-    from ..info import SectorInfo, obs_kind_class
+    from ..observables.context import SectorInfo
+    from ..observables.info import obs_kind_class
 
     if not attrs:
         return info
     if "metadata_version" in attrs:
-        from ..metadata import _version
+        from ..observables.series import _version
 
         _version(attrs)
     cls = obs_kind_class(attrs.get("obs_kind"))

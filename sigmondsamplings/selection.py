@@ -25,7 +25,7 @@ from collections.abc import Iterable, Mapping
 from difflib import get_close_matches
 from typing import Any
 
-from .info import canonical_obs_kind
+from .observables.info import canonical_obs_kind
 
 logger = logging.getLogger(__name__)
 

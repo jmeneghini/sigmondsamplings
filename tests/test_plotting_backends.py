@@ -330,6 +330,14 @@ class TestPlotlyTranslation:
         symbols = [trace.marker.symbol for trace in fig.native.data]
         assert symbols == ["circle-open", "circle-open", "square-open", "circle"]
 
+    def test_points_edgecolor_outlines_a_filled_marker(self):
+        fig = slp.figure(backend="plotly")
+        fig.axes().points([0], [1], color="#d60000", edgecolor="black")
+        fig.axes().points([0], [1], color="#d60000")
+        outlined, plain = fig.native.data
+        assert outlined.marker.symbol == "circle" and outlined.marker.line.color == "rgb(0,0,0)"
+        assert outlined.marker.line.width > 0 and plain.marker.line.color is None
+
     def test_log_axis_limits_are_given_to_plotly_in_log10(self):
         fig = slp.figure(backend="plotly")
         axes = fig.axes()
@@ -376,6 +384,18 @@ class TestPlotlyTranslation:
         fig = slp.figure(backend="plotly")
         fig.axes().ticks("x", [0], [r"$\text{K\_star}$"])
         assert fig.native.layout.xaxis.ticktext == ("K_star",)
+
+    def test_bold_math_and_spacing_become_html(self):
+        from slat.constants import latex_to_unicode
+        from slat.plotting.text import to_html
+
+        label = r"$T_{1g}\,(\mathbf{d}^2 = 1)$"
+        assert to_html(label) == "T<sub>1g</sub> (<b>d</b><sup>2</sup> = 1)"
+        assert to_html(r"$\boldsymbol{P}$") == "<b>P</b>"
+        assert latex_to_unicode(label) == "T₁g(d² = 1)"
+        fig = slp.figure(backend="plotly")
+        fig.axes().points([0], [0], label=label)
+        assert fig.native.data[0].name == "T<sub>1g</sub> (<b>d</b><sup>2</sup> = 1)"
 
     def test_axis_line_on_an_empty_subplot_is_kept(self):
         """add_vline skips subplots with no traces unless told otherwise."""
@@ -530,6 +550,18 @@ class TestMatplotlibTranslation:
         (collection,) = fig.axes().native.collections
         assert collection.get_facecolors().size == 0
         np.testing.assert_allclose(collection.get_edgecolors()[0], to_rgba("#d60000"))
+        fig.close()
+
+    def test_points_edgecolor_outlines_filled_scatter_points(self):
+        from matplotlib import rcParams
+        from matplotlib.colors import to_rgba
+
+        fig = slp.figure(backend="matplotlib")
+        fig.axes().points([0, 1], [1, 2], color="#d60000", edgecolor="black")
+        (collection,) = fig.axes().native.collections
+        np.testing.assert_allclose(collection.get_facecolors()[0], to_rgba("#d60000"))
+        np.testing.assert_allclose(collection.get_edgecolors()[0], to_rgba("black"))
+        assert collection.get_linewidths()[0] == rcParams["lines.markeredgewidth"]
         fig.close()
 
     def test_filled_is_the_default(self):

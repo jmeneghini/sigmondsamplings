@@ -215,9 +215,9 @@ def _line_spec(color, alpha, linewidth, linestyle) -> dict[str, Any]:
     )
 
 
-def _marker_spec(symbol, fill, size, color=None) -> dict[str, Any]:
+def _marker_spec(symbol, fill, size, color=None, *, edgecolor=None) -> dict[str, Any]:
     spec = _clean({"symbol": _marker(symbol, fill), "size": size, "color": color})
-    if not fill:
+    if not fill or edgecolor is not None:
         # Open symbols are stroked; matplotlib's edge is 1 pt.
-        spec["line"] = {"width": _size(None, "markeredge")}
+        spec["line"] = _clean({"width": _size(None, "markeredge"), "color": edgecolor})
     return spec

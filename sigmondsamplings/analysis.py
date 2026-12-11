@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
-    from .info import SamplingInfo
+    from .observables.context import SamplingInfo
 
 __all__ = ["NonlinearBinsWarning", "analyzer_for"]
 

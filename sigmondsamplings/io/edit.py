@@ -31,8 +31,8 @@ from ..edit_spec import (
     SetRefOp,
     TagEnergyOp,
 )
-from ..energy_level_collection import SingleEnsembleEnergyCollection
-from ..energy_levels import EnergyObsInfo
+from ..energy.collection import SingleEnsembleEnergyCollection
+from ..energy.levels import EnergyObsInfo
 from ..ensemble_collection import SingleEnsembleCollection
 from ..selection import obs_attrs, unknown_attr_message
 from .loader import DEFAULT_GROUP, SigmondLoader
@@ -185,7 +185,7 @@ def _tag_energy(collection, op: TagEnergyOp):
 
 def _drop_missing_particles(energy):
     """Split off single-hadron levels whose particle name did not resolve."""
-    from ..energy_levels import SHEnergyObsInfo
+    from ..energy.levels import SHEnergyObsInfo
 
     kept, skipped = [], []
     for sampling in energy:

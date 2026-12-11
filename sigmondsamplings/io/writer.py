@@ -21,7 +21,7 @@ import h5py
 import numpy as np
 
 from ..bins import SigmondBins
-from ..identity import ARTIFACT_ATTR
+from ..observables.identity import ARTIFACT_ATTR
 from ..sampling import EnsembleInfo, ObservableInfo, SamplingInfo, SigmondSampling
 from . import obsmeta
 from .loader import (
@@ -555,7 +555,7 @@ class SigmondWriter:
                         stored = existing[key]
                         old = existing_meta[stored] if stored in existing_meta else dict(values_group[stored].attrs)
                         if "identity_record" in attrs or "identity_record" in old:
-                            from ..metadata import identity_json
+                            from ..observables.series import identity_json
 
                             if identity_json(attrs.get("identity_record")) != identity_json(old.get("identity_record")):
                                 raise ValueError("Generated storage identity collision: unequal metadata records")

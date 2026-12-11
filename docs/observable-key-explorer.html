@@ -1,0 +1,979 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observable Key Explorer · SigmondSamplings</title>
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #f7f6f1; --white: #fffefa; --ink: #202b28; --muted: #52615a;
+    --rule: #d6ddd4; --teal: #126653; --mint: #def1e6; --green: #9fe2b6;
+    --dark: #142d26; --amber: #fff0d5; --brown: #77480d; --plum: #6b4870; --lavender: #f1e8f2;
+    --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --display: Georgia, "Times New Roman", serif;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; color: var(--ink); background: var(--paper); font: 16px/1.55 var(--sans); }
+  a { color: var(--teal); text-underline-offset: .2em; overflow-wrap: anywhere; }
+  a:hover { text-decoration-thickness: 2px; }
+  button, input { font: inherit; }
+  button { cursor: pointer; color: inherit; }
+  :focus-visible { outline: 3px solid #1e825f; outline-offset: 4px; }
+  h1, h2, h3, p { margin: 0; }
+  h1, h2 { font-family: var(--display); font-weight: 400; line-height: 1.06; letter-spacing: -.04em; text-wrap: balance; }
+  h2 { font-size: clamp(2.1rem, 4.5vw, 3.65rem); }
+  h3 { line-height: 1.22; }
+  code { font-family: var(--mono); font-size: .86em; overflow-wrap: anywhere; }
+  .wrap { width: min(1120px, calc(100% - 64px)); margin-inline: auto; }
+  .skip { position: absolute; left: 12px; top: 12px; transform: translateY(-150%); color: var(--ink); background: var(--white); padding: 10px 15px; z-index: 2; }
+  .skip:focus { transform: none; }
+  .masthead { border-bottom: 1px solid var(--rule); }
+  .masthead .wrap, footer .wrap { display: flex; justify-content: space-between; align-items: center; gap: 12px 24px; flex-wrap: wrap; }
+  .masthead .wrap { min-height: 65px; padding-block: 10px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; color: var(--ink); text-decoration: none; }
+  .mark { width: 29px; height: 29px; padding: 6px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px; border-radius: 7px; background: var(--dark); }
+  .mark i { background: var(--green); border-radius: 1px; }
+  .mark i:nth-child(2), .mark i:nth-child(3) { opacity: .42; }
+  .revision { font: .73rem var(--mono); color: var(--muted); }
+  .hero { background: var(--dark); color: #f6f8ed; }
+  .hero .wrap { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: center; gap: 56px; padding-block: 45px 48px; }
+  .eyebrow { font: 650 .72rem/1.45 var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--teal); }
+  .hero .eyebrow { color: var(--green); margin-bottom: 13px; }
+  h1 { font-size: clamp(3.25rem, 7.1vw, 6.3rem); line-height: .94; }
+  .hero p { max-width: 43ch; margin-top: 17px; color: #d5e5d9; }
+  .identity-sketch { margin: 0; }
+  .identity-sketch figcaption { font: .7rem var(--mono); color: #bcdbca; margin-bottom: 10px; }
+  .sketch { display: grid; grid-template-columns: minmax(0, 1.4fr) 27px minmax(0, 1fr); align-items: center; gap: 9px 4px; }
+  .sketch > span { padding: 9px 11px; border: 1px solid #57756a; border-radius: 7px; font: .72rem/1.4 var(--mono); min-width: 0; overflow-wrap: anywhere; }
+  .sketch .shared { grid-row: span 2; background: var(--green); border-color: transparent; color: #163128; }
+  .sketch small { display: block; margin-top: 2px; font: .71rem var(--sans); opacity: .87; }
+  .sketch .branch { padding: 0; border: 0; color: #9ac5ae; text-align: center; }
+  .nav { border-bottom: 1px solid var(--rule); background: var(--white); }
+  .nav .wrap { display: flex; gap: 24px; flex-wrap: wrap; }
+  .nav a { position: relative; display: inline-block; padding: 15px 1px 13px; color: var(--muted); border-bottom: 3px solid transparent; margin-bottom: -1px; text-decoration: none; font-size: .9rem; font-weight: 650; }
+  .nav a[aria-current="page"] { color: var(--teal); border-color: var(--teal); }
+  .nav a:hover { color: var(--teal); }
+  main.wrap { min-height: 580px; padding-block: 35px 55px; }
+  .section-head { max-width: 76ch; margin-bottom: 22px; }
+  .section-head p { color: var(--muted); margin-top: 10px; }
+  .card { background: var(--white); border: 1px solid var(--rule); border-radius: 13px; }
+  .inline-links { display: flex; align-items: baseline; gap: 6px 18px; flex-wrap: wrap; margin-top: 13px; font-size: .8rem; }
+  .button-grid { display: grid; gap: 7px; }
+  .choice { border: 1px solid var(--rule); background: var(--white); padding: 10px 12px; border-radius: 8px; text-align: left; font-size: .87rem; font-weight: 650; min-height: 42px; }
+  .choice:hover { border-color: var(--teal); }
+  .choice[aria-pressed="true"] { background: var(--mint); border-color: var(--teal); color: #124a3c; }
+  .layers { display: grid; grid-template-columns: 255px minmax(0, 1fr); gap: 13px; }
+  .layer-list { padding: 10px; align-self: start; }
+  .layer-list code, .step-list code { display: block; margin-top: 2px; color: var(--muted); font-weight: 450; }
+  .detail { padding: clamp(17px, 3.4vw, 32px); }
+  .detail h3 { font: 400 clamp(1.55rem, 3vw, 2.35rem)/1.13 var(--display); letter-spacing: -.025em; margin-bottom: 7px; }
+  .detail p { max-width: 74ch; }
+  .detail .eyebrow { margin-bottom: 7px; }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-top: 18px; }
+  .mini { padding: 13px 15px; border-radius: 8px; background: var(--paper); }
+  .mini dt { font-size: .77rem; font-weight: 730; color: var(--teal); margin-bottom: 4px; }
+  .mini dd { margin: 0; font-size: .89rem; }
+  .callout { display: flex; justify-content: space-between; align-items: center; gap: 10px 20px; flex-wrap: wrap; padding: 13px 16px; margin-top: 14px; background: var(--mint); border-radius: 8px; font-size: .87rem; }
+  .callout a { font-weight: 700; }
+  .trace-controls { display: flex; gap: 10px 26px; flex-wrap: wrap; padding: 13px 16px; margin-bottom: 13px; }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  fieldset legend, .control-label { font-size: .77rem; font-weight: 700; color: var(--muted); display: block; margin-bottom: 5px; }
+  .pills { display: flex; gap: 5px; flex-wrap: wrap; }
+  .pills .choice { padding: 6px 10px; min-height: 36px; }
+  .slider { min-width: 156px; flex: 1; max-width: 250px; }
+  .slider input { width: 100%; accent-color: var(--teal); margin: 6px 0 0; }
+  .step-list { grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 12px 0; }
+  .step-list button { position: relative; min-height: 63px; }
+  .step-list small { display: block; color: var(--teal); font: .67rem var(--mono); margin-bottom: 4px; }
+  .trace-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; }
+  .record { display: grid; align-content: start; gap: 0; padding: 10px 18px; margin: 0; }
+  .record > div { padding: 10px 0; border-bottom: 1px solid var(--rule); }
+  .record > div:last-child { border: 0; }
+  .record dt { font-size: .74rem; font-weight: 720; color: var(--teal); }
+  .record dd { margin: 2px 0 0; font-size: .88rem; }
+  pre { overflow-x: auto; margin: 14px 0 0; padding: 12px 14px; border-radius: 7px; background: var(--dark); color: #e1f6e9; line-height: 1.5; tab-size: 4; }
+  pre code { overflow-wrap: normal; font-size: .76rem; }
+  .lab { margin-top: 26px; }
+  .lab h3 { margin-bottom: 9px; font: 400 1.6rem/1.18 var(--display); }
+  .lab .pills { margin-bottom: 10px; }
+  .result { padding: 15px 17px; }
+  .result p { margin-top: 8px; }
+  .tag { display: inline-flex; color: #204c3a; background: var(--mint); border-radius: 5px; padding: 3px 8px; font: 650 .7rem/1.35 var(--mono); }
+  .tag + .tag { margin-left: 4px; }
+  .tag.warn { background: var(--amber); color: var(--brown); }
+  .tag.plan { background: var(--lavender); color: var(--plum); }
+  .compare-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 13px; }
+  .era { padding: 18px; }
+  .era h3 { margin: 8px 0; font: 400 1.4rem/1.13 var(--display); }
+  .era p { font-size: .91rem; }
+  .era.current { border-top: 3px solid var(--teal); }
+  .compare-note { margin-top: 13px; padding: 13px 16px; color: var(--muted); font-size: .9rem; }
+  .deep-dive { margin-top: 13px; }
+  .deep-dive summary { cursor: pointer; padding: 13px 16px; font-weight: 700; }
+  .deep-dive summary:hover { color: var(--teal); }
+  .deep-dive[open] summary { border-bottom: 1px solid var(--rule); }
+  .deep-body { padding: 14px 16px 16px; }
+  .deep-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }
+  .deep-body pre { margin-top: 8px; }
+  .example-title { margin: 15px 0 0; font-size: .78rem; font-weight: 720; color: var(--teal); }
+  .roadmap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: -12px 0 26px; }
+  .roadmap .deep-dive { margin: 0; }
+  .timeline { list-style: none; margin: 0 0 26px; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .timeline li { padding: 12px; }
+  .timeline strong { display: block; line-height: 1.25; margin: 6px 0; }
+  .timeline code { color: var(--muted); font-size: .76rem; }
+  .status-list { margin-top: 13px; }
+  .status-list details { border-top: 1px solid var(--rule); background: var(--white); }
+  .status-list details:first-child { border-top: 0; border-radius: 12px 12px 0 0; }
+  .status-list details:last-child { border-radius: 0 0 12px 12px; }
+  .status-list summary { cursor: pointer; padding: 13px 16px; font-weight: 650; }
+  .status-list summary:hover { color: var(--teal); }
+  .status-list summary .tag { margin-left: 8px; vertical-align: middle; }
+  .status-body { padding: 0 16px 14px 32px; max-width: 87ch; font-size: .91rem; }
+  .status-body p + p { margin-top: 8px; }
+  footer { border-top: 1px solid var(--rule); background: var(--white); }
+  footer .wrap { min-height: 64px; padding-block: 13px; font-size: .8rem; color: var(--muted); }
+  footer .inline-links { margin: 0; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  @media (max-width: 770px) {
+    .wrap { width: min(100% - 36px, 1120px); }
+    .hero .wrap { gap: 26px; }
+    .layers { grid-template-columns: 195px minmax(0, 1fr); }
+    .step-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .timeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 580px) {
+    .wrap { width: calc(100% - 28px); }
+    .masthead .wrap { gap: 5px 15px; }
+    .hero .wrap { grid-template-columns: minmax(0, 1fr); padding-block: 29px 30px; gap: 19px; }
+    .hero p { margin-top: 12px; }
+    .identity-sketch { max-width: 345px; }
+    .nav .wrap { gap: 4px 14px; }
+    .nav a { font-size: .78rem; padding-block: 10px; }
+    main.wrap { padding-block: 26px 38px; }
+    .layers, .trace-grid, .compare-grid { grid-template-columns: minmax(0, 1fr); }
+    .layer-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .layer-list code { font-size: .7rem; }
+    .era { padding: 14px; }
+    .split, .deep-grid, .roadmap { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media print {
+    .masthead, .hero, .nav, button, .trace-controls, footer { display: none !important; }
+    body { background: white; color: black; }
+    main.wrap { width: 100%; padding: 0; }
+    .card { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <div class="masthead"><div class="wrap">
+    <a class="brand" href="#architecture"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>SigmondSamplings</a>
+    <span class="revision">Through step 5 · 061e811 · Dec 10, 2026</span>
+  </div></div>
+  <div class="hero"><div class="wrap">
+    <div>
+      <div class="eyebrow">Observable metadata redesign</div>
+      <h1>Observable Key<br>Explorer</h1>
+      <p>Follow a correlator through analysis, or inspect the keys and estimate refs behind masses, energy levels, and fits.</p>
+    </div>
+    <figure class="identity-sketch">
+      <figcaption>One physical quantity can have several estimates</figcaption>
+      <div class="sketch">
+        <span class="shared">ObservableKey<small>Same correlator point</small></span>
+        <span class="branch" aria-hidden="true">↗</span><span>EstimateRef A<small>Original binning</small></span>
+        <span class="branch" aria-hidden="true">↘</span><span>EstimateRef B<small>Rebinned samples</small></span>
+      </div>
+    </figure>
+  </div></div>
+  <nav class="nav" aria-label="Explorer views"><div class="wrap">
+    <a href="#architecture" aria-current="page">Architecture</a>
+    <a href="#walkthrough">Follow a correlator</a>
+    <a href="#energy">Energies &amp; masses</a>
+    <a href="#compare">Compare designs</a>
+    <a href="#status">Handoff status</a>
+  </div></nav>
+</header>
+
+<main class="wrap" id="main">
+  <section id="architecture" data-view aria-labelledby="architecture-title">
+    <div class="section-head">
+      <h2 id="architecture-title">What gives a result its identity?</h2>
+      <p>Select a layer to see what it owns. Scalar <code>SigmondData</code> compares by <code>(key, estimate)</code>. Arrays carry aligned key/ref pairs for their cells.</p>
+    </div>
+    <div class="layers">
+      <div id="layer-buttons" class="card button-grid layer-list" role="group" aria-label="Architecture layers"></div>
+      <article id="layer-detail" class="card detail" aria-live="polite"></article>
+    </div>
+    <details class="card deep-dive">
+      <summary>Fields and implementation details</summary>
+      <div class="deep-body" id="layer-deep"></div>
+    </details>
+    <div class="callout"><span>Start with <code>matrix</code>, <code>.sel</code>, or <code>.ts</code>. The library constructs the keys as you work.</span><a href="#walkthrough">Follow a correlator →</a></div>
+  </section>
+
+  <section id="walkthrough" data-view aria-labelledby="trace-title" hidden>
+    <div class="section-head">
+      <h2 id="trace-title">Follow one correlator point</h2>
+      <p>Choose a stage to inspect the key and ref. Switch input matrices to see two solves reuse the same native mode label. The values and short IDs are illustrative.</p>
+    </div>
+    <div class="card trace-controls">
+      <fieldset>
+        <legend>Input matrix · same basis and solve settings</legend>
+        <div class="pills" id="matrix-buttons">
+          <button class="choice" type="button" data-matrix="A" aria-pressed="true">Input A</button>
+          <button class="choice" type="button" data-matrix="B" aria-pressed="false">Input B</button>
+        </div>
+      </fieldset>
+      <div class="slider">
+        <label class="control-label" for="source-time">Source time <output id="time-value" for="source-time">8</output></label>
+        <input id="source-time" type="range" min="3" max="12" value="8" step="1">
+      </div>
+    </div>
+    <div class="button-grid step-list" id="step-buttons" role="group" aria-label="Correlator stages"></div>
+    <div class="trace-grid" id="trace-output" aria-live="polite">
+      <article class="card detail" id="step-detail"></article>
+      <dl class="card record" id="step-record"></dl>
+    </div>
+    <details class="card deep-dive">
+      <summary>Follow the data and metadata at this step</summary>
+      <div class="deep-body" id="trace-deep"></div>
+    </details>
+    <article class="lab" aria-labelledby="lab-title">
+      <h3 id="lab-title">Try changing one thing</h3>
+      <div class="pills" id="lab-buttons" role="group" aria-label="Identity examples"></div>
+      <div class="card result" id="lab-result" aria-live="polite"></div>
+    </article>
+  </section>
+
+  <section id="energy" data-view aria-labelledby="energy-title" hidden>
+    <div class="section-head">
+      <h2 id="energy-title">Read an energy observable</h2>
+      <p>Choose a quantity to see what defines its key, what becomes an association, and how you would inspect it in Python.</p>
+    </div>
+    <div class="pills" id="energy-buttons" role="group" aria-label="Energy observable examples"></div>
+    <div class="trace-grid" style="margin-top: 13px" aria-live="polite">
+      <article class="card detail" id="energy-detail"></article>
+      <dl class="card record" id="energy-record"></dl>
+    </div>
+    <details class="card deep-dive">
+      <summary>Shared setup for the constructor examples</summary>
+      <div class="deep-body">
+        <pre><code>from sigmondsamplings.energy_levels import EnergyObsInfo, Particle, SHEnergyObsInfo
+from sigmondsamplings.info import EnsembleInfo, SectorInfo
+
+ens = EnsembleInfo("example", 64, spatial_extent=8, temporal_extent=16)
+sector = SectorInfo(psq=0, irrep="A1g")
+pair = (Particle("pi", 0), Particle("pi", 0))</code></pre>
+      </div>
+    </details>
+    <div class="callout"><span>For an energy collection, select pion masses with <code>levels.single_hadron_spectra.filter(particle="pi", psq=0)</code>.</span><a href="../sigmondsamplings/energy/collection.py">Energy collection API</a></div>
+  </section>
+
+  <section id="compare" data-view aria-labelledby="compare-title" hidden>
+    <div class="section-head">
+      <h2 id="compare-title">From the old design to this branch</h2>
+      <p>Compare how the old code worked, what the December handoff calls for, and what the implementation delivers today.</p>
+    </div>
+    <div class="pills" id="compare-buttons" role="group" aria-label="Compare topics"></div>
+    <div id="compare-grid" class="compare-grid" aria-live="polite"></div>
+    <details class="card deep-dive" open>
+      <summary>Implementation details and a concrete example</summary>
+      <div class="deep-body" id="compare-deep"></div>
+    </details>
+    <div class="card compare-note">The comparison uses <code>593931f</code> for the pre-redesign code, the December handoff for the design, and <code>061e811</code> for the branch through step 5.</div>
+  </section>
+
+  <section id="status" data-view aria-labelledby="status-title" hidden>
+    <div class="section-head">
+      <h2 id="status-title">Handoff status</h2>
+      <p>Steps 0–5 landed on <code>pycalq-levels-convert</code>. Step 5 composed the generic infos, retired in-place identity and sample edits, and recorded native and research workflow checks.</p>
+    </div>
+    <ol class="timeline" aria-label="Implementation sequence">
+      <li class="card"><span class="tag">Steps 0–1</span><strong>Identity &amp; regressions</strong><code>c52f0e4</code></li>
+      <li class="card"><span class="tag">Step 2</span><strong>Native codec</strong><code>a43c14f</code></li>
+      <li class="card"><span class="tag">Step 3</span><strong>Correlator path</strong><code>e018564 · b394bd8 · 2f88838</code></li>
+      <li class="card"><span class="tag">Step 4</span><strong>Energy, fits &amp; arithmetic</strong><code>abed502 · 3d46618 · 5f1d4a7 · 6bf066a</code></li>
+      <li class="card"><span class="tag">Step 5</span><strong>Integration &amp; migration</strong><code>6d5f2b7 · 55d8258 · 357b244 · 061e811</code></li>
+    </ol>
+    <div class="roadmap">
+      <details class="card deep-dive">
+        <summary>What landed in step 4</summary>
+        <div class="deep-body">
+          <p>Typed energy adapters round-trip through HDF5. Scalar arithmetic gets a <code>DerivedKey</code> and input-based estimate refs. Collection edits validate a whole batch before applying it.</p>
+          <p class="example-title">Fit outputs</p>
+          <p><code>SamplingFit</code> links parameter, χ², and theory output refs to a run ref. Same-named parameters on one ensemble can share a <code>NamedKey</code> and have different estimates. Fits with a placeholder ensemble derive their output ensemble from the fitted data.</p>
+          <div class="inline-links"><a href="../tests/test_energy_keys.py">Energy key round trips</a><a href="../tests/test_fit_keys.py">Fit reference tests</a><a href="../tests/test_collection_mutation.py">Collection edit tests</a></div>
+        </div>
+      </details>
+      <details class="card deep-dive" open>
+        <summary>What landed in step 5</summary>
+        <div class="deep-body">
+          <p>Generic points and scalar arithmetic results now use <code>ObservableInfo</code> with a stored key and an association. Energy and correlator infos remain typed adapters. Sample views are read-only, and user code that tries to replace <code>.data</code> or mutate identity in place raises <code>SnapshotEditError</code>.</p>
+          <p class="example-title">Research migration</p>
+          <p>The NN_C103 full-spectrum builder reproduced all 930 levels and the noninteracting-level YAML. The KBfit level script and notebook were compile-checked because their imports are unavailable in the installed KBfit. The tetraquark parser loaded both sectors and exercised threshold naming and <code>mrefL</code>.</p>
+          <p class="example-title">Native and CLI checks</p>
+          <p>The live complex Sigmond checks, all 20 golden pivot cases, and the per-sample effective-energy comparison passed. Older energy files, rotated samplings, and bins were read eagerly and lazily, rewritten, and read with <code>sigmond_query</code>. The <code>ss</code> checks exercised <code>query</code>, <code>convert</code>, <code>edit</code>, and <code>combine</code> on real files.</p>
+          <div class="inline-links"><a href="./observable_key_design_handoff.md#implementation-status-deviations-and-findings">Step 5 verification in the handoff</a><a href="../tests/test_composed_info.py">Composed info tests</a><a href="../tests/test_pivot_oracle.py">Sigmond pivot oracle tests</a></div>
+        </div>
+      </details>
+    </div>
+    <h3 id="findings-title">Deviations and findings</h3>
+    <div class="pills" id="status-buttons" role="group" aria-label="Filter deviations and findings" style="margin-top: 9px"></div>
+    <p class="sr-only" id="status-count" aria-live="polite"></p>
+    <div class="card status-list" id="status-list" aria-labelledby="findings-title"></div>
+  </section>
+  <noscript><p class="card detail">Enable JavaScript for the explorer controls. The handoff is linked below.</p></noscript>
+</main>
+<footer><div class="wrap">
+  <span>Observable key redesign · repository guide</span>
+  <div class="inline-links">
+    <a href="./observable_key_design_handoff.md">December handoff</a>
+    <a href="../tests/test_correlator_identity.py">Correlator tests</a>
+  </div>
+</div></footer>
+<script>
+"use strict";
+
+const src = {
+  identity: ["Identity implementation", "../sigmondsamplings/observables/identity.py"],
+  keys: ["Series and energy keys", "../sigmondsamplings/observables/keys.py"],
+  correlatorKeys: ["Scientific correlator keys", "../sigmondsamplings/correlators/observable_keys.py"],
+  nativeKeys: ["Sigmond correlator descriptors", "../sigmondsamplings/correlators/native_keys.py"],
+  native: ["Native codec", "../sigmondsamplings/io/native.py"],
+  nativeTests: ["Codec tests", "../tests/test_native_codec.py"],
+  writer: ["HDF5 writer", "../sigmondsamplings/io/writer.py"],
+  loader: ["Loader", "../sigmondsamplings/io/loader.py"],
+  lazy: ["File-backed lazy reads", "../sigmondsamplings/io/lazy.py"],
+  matrix: ["Matrix implementation", "../sigmondsamplings/correlators/matrix.py"],
+  pivot: ["SinglePivot", "../sigmondsamplings/correlators/pivot.py"],
+  correlatorTests: ["Correlator identity tests", "../tests/test_correlator_identity.py"],
+  elements: ["Round-trip and element tests", "../tests/test_observable_elements.py"],
+  effective: ["Effective energy", "../sigmondsamplings/correlators/effective.py"],
+  data: ["SigmondData", "../sigmondsamplings/data.py"],
+  info: ["ObservableInfo", "../sigmondsamplings/observables/info.py"],
+  composedTests: ["Composed info tests", "../tests/test_composed_info.py"],
+  collection: ["ObservableCollection", "../sigmondsamplings/observable_collection.py"],
+  identityTests: ["Identity and snapshot tests", "../tests/test_identity_contract.py"],
+  metadata: ["Point metadata", "../sigmondsamplings/observables/series.py"],
+  obsmeta: ["ObsMeta linkage", "../sigmondsamplings/io/obsmeta.py"],
+  energy: ["Energy adapters", "../sigmondsamplings/energy/levels.py"],
+  energyTests: ["Typed energy tests", "../tests/test_energy_keys.py"],
+  energyTarget: ["EnergyTarget", "../sigmondsamplings/observables/series.py"],
+  energyCollection: ["Energy collection API", "../sigmondsamplings/energy/collection.py"],
+  pycalqTests: ["PyCalQ typed-level tests", "../tests/test_pycalq_levels.py"],
+  fit: ["SamplingFit implementation", "../sigmondsamplings/fitting/fit.py"],
+  fitTests: ["Fit reference tests", "../tests/test_fit_keys.py"],
+  derived: ["Derived key tests", "../tests/test_derived_keys.py"],
+  collectionEdits: ["Collection edit tests", "../tests/test_collection_mutation.py"],
+  handoff: ["December handoff", "./observable_key_design_handoff.md"]
+};
+
+const layers = [
+  { id: "quantity", label: "Scientific quantity", type: "ObservableKey",
+    title: "What physical value is this?",
+    body: "The key describes the quantity on a canonical ensemble. A correlator family fixes the sink, source, convention and component. <code>.at(t)</code> binds an integer source time to that family.",
+    keep: "Rebin the same correlator. Its ensemble ID, definition and time still match.",
+    change: "Change the source time, component, correlator convention or pivot-qualified mode.",
+    evidence: [src.correlatorKeys, src.correlatorTests] },
+  { id: "estimate", label: "Sampled result", type: "EstimateRef",
+    title: "Which sampled result did we get?",
+    body: "An estimate ref identifies one result. An import can derive it from an artifact fingerprint, group and native key. A covered operation records its input refs, settings and output selector.",
+    keep: "Select a stored point or change its display label.",
+    change: "Supply different samples or rotate the matrix. New cell refs capture the rotation inputs.",
+    evidence: [src.identity, src.identityTests] },
+  { id: "storage", label: "Sigmond record", type: "NativeObservableKey",
+    title: "Which scalar component is in the file?",
+    body: "The codec gives aliases one canonical key and preserves record distinctions such as orientation, form, simplicity and Re/Im. The file, group and original locator supply the address context.",
+    keep: "Equivalent short and long XML spellings identify the same native record.",
+    change: "Swap the native orientation or choose another component. Two pivot-qualified Python keys can project to the same native label.",
+    evidence: [src.native, src.nativeKeys, src.nativeTests] },
+  { id: "info", label: "Analysis metadata", type: "ObservableInfo",
+    title: "How should I describe or use it?",
+    body: "Info carries presentation and analysis associations. A generic point stores its <code>PointKey</code> on <code>ObservableInfo</code>. Its <code>association</code> is the family descriptor, which can carry an effective-energy target.",
+    keep: "<code>with_display(latex=…)</code> preserves both key and estimate.",
+    change: "Use <code>reinterpret(…)</code> for a validated change that affects the key.",
+    evidence: [src.info, src.metadata, src.data] },
+  { id: "context", label: "Sample context", type: "EnsembleInfo · SamplingInfo",
+    title: "Can these samples be used together?",
+    body: "Ensemble description, bins, resampling and alignment belong to the sample context. A matching ensemble ID helps identify a quantity. A joint analysis also needs evidence that the draws align.",
+    keep: "A new binning can share the same <code>EnsembleKey</code>.",
+    change: "Binning or resampling can produce a separate sampled result on that ensemble.",
+    evidence: [src.identity, src.handoff] }
+];
+
+const traceSteps = [
+  { id: "read", label: "Load", action: "Read the native records",
+    about: "The loader canonicalizes native records before pairing compatible components. The original part and locator tell you what was actually stored.",
+    evidence: [src.loader, src.lazy, src.nativeTests],
+    render: ({time, input}) => ({
+      code: 'loader = SigmondLoader(path, lazy=True)\nrows = loader.observables',
+      key: `CorrelatorKey · raw basis · t=${time} · Re`,
+      ref: `Imported · artifact ${input} + group + native key`,
+      native: `C[O₂ | O₂] · HermMat · t=${time} · Re`,
+      detail: "Eager and lazy loads of the same unchanged input agree on identity."
+    }) },
+  { id: "matrix", label: "Assemble", action: "Build a correlator matrix",
+    about: "Each cell carries an info and an estimate ref. Stored cells keep their refs. Synthesized Hermitian cells get derived refs.",
+    evidence: [src.matrix, src.correlatorTests],
+    render: ({time, input}) => ({
+      code: 'matrix = loader.correlators.matrix(\n    operators, times=range(3, 14)\n)',
+      key: `C[O₂ | O₂] · source time ${time}`,
+      ref: `Stored cell keeps its import ref from input ${input}`,
+      native: "The original component has a native origin.",
+      detail: "The matrix ref derives from aligned cell refs when all are present."
+    }) },
+  { id: "rotate", label: "Rotate", action: "Solve a pivot and rotate",
+    about: "A solve hashes input refs, settings and source coefficients. The full digest qualifies each rotated endpoint independently.",
+    evidence: [src.pivot, src.correlatorTests],
+    render: ({time, pivot}) => ({
+      code: 'pivot = SinglePivot.from_matrix(\n    matrix, norm_time=3, metric_time=3,\n    diagonalize_time=5, min_inv_condition=1e-8,\n)\nrotated = pivot.rotate(matrix)',
+      key: `CorrelatorKey · (pivot ${pivot}…, mode 2) at both endpoints · t=${time}`,
+      ref: "Derived · input matrix ref + pivot ref + coefficients + cell selector",
+      native: `C[ROT 2 | ROT 2] · t=${time} · shared label across pivots`,
+      detail: "The pivot label shows eight characters. The identifier carries the full 64."
+    }) },
+  { id: "select", label: "Select", action: "Take a diagonal and pick a time",
+    about: "The family carries both endpoint qualifications and the represented part. Source time is bound when you select the point.",
+    evidence: [src.correlatorKeys, src.correlatorTests],
+    render: ({time, pivot}) => ({
+      code: `mode = rotated.diagonal(component="real").isel(operator=2)\npoint = mode.sel(time=${time})\nassert point.key == point.key.series.at(${time})`,
+      key: `point.key.series.at(${time}) · pivot ${pivot}… · mode 2 · Re`,
+      ref: "Time selection carries the selected ref. A complex-to-real projection can derive a component ref.",
+      native: `C[ROT 2 | ROT 2] · t=${time} · Re`,
+      detail: "Selecting an existing point preserves its source time and estimate ref."
+    }) },
+  { id: "effective", label: "Effective energy", action: "Derive an effective-energy point",
+    about: "The effective-energy family records the source family and its prescription. The source time binds the point. Plotting applies the prescription’s offset.",
+    evidence: [src.effective, src.elements],
+    render: ({time, pivot}) => ({
+      code: `effective = mode.ts.effective_energy(kind="forward", step=1)\npoint = effective.sel(time=${time})\nassert point.key == point.key.family.at(${time})`,
+      key: `PointKey · forward, step 1 · source t=${time} · pivot ${pivot}…`,
+      ref: "Buffer-derived on this branch. The key carries the source family and prescription.",
+      native: "A generated named secondary record can carry this point in enriched export.",
+      detail: `The forward step of one plots at ${time + 0.5}. Select using time=${time}.`
+    }) },
+  { id: "write", label: "Export", action: "Export the selected analysis series",
+    about: "Enriched HDF5 stores a point record linked to its dataset. Exporting a raw rotated matrix instead uses the native key with metadata for its qualified Python identity.",
+    evidence: [src.writer, src.elements],
+    render: ({time, pivot}) => ({
+      code: 'SigmondWriter().write_hdf5(\n    "effective.hdf5", list(effective.to_collection()), group="g"\n)',
+      key: `PointKey · source t=${time} · mode 2 from pivot ${pivot}…`,
+      ref: "The collection carries the in-memory ref. Reload assigns a destination import ref.",
+      native: 'Named record + <code>ObsMeta</code> kind <code>"point"</code>, version 1.',
+      detail: "Two pivots can coexist in Python. If raw rotated cells project to the same native key in a destination group, the writer rejects the collision."
+    }) }
+];
+
+const lab = [
+  { id: "display", label: "Edit label", tags: ["Same key", "Same ref"],
+    body: '<code>pretty = point.with_display(latex="C_{22}")</code> gives the result a new presentation. Both identity fields are preserved.',
+    evidence: [src.data, src.identityTests] },
+  { id: "rebin", label: "Rebin samples", tags: ["Same key", "Different ref"],
+    body: "Rebinning preserves the underlying quantity’s ensemble ID and scientific fields. The rebinned samples carry a different estimate ref. Current rebin refs are buffer-derived.",
+    evidence: [src.identityTests, src.handoff] },
+  { id: "pivot", label: "Switch input matrix", tags: ["Different keys", "Same native label"],
+    body: "A different input produces a different pivot ID and therefore different qualified keys. A collection can hold both. A native index or a single destination group can report ambiguity or a collision.",
+    evidence: [src.correlatorTests] },
+  { id: "samples", label: "Replace samples", tags: ["Same key", "Different ref"],
+    body: '<code>fixed = point.with_data(recomputed_samples)</code> copies a same-shaped replacement buffer. Different content gives a different estimate ref.',
+    evidence: [src.data, src.identityTests] },
+  { id: "duplicates", label: "Keep both estimates", tags: ["Both rows kept", "Dictionary ambiguity"],
+    body: "<code>trial_a + trial_b</code> concatenates collections. If both rows have the same quantity key, <code>to_dict()</code> raises because it needs a unique key for each row.",
+    evidence: [src.collection, src.identityTests] }
+];
+
+const energyCases = [
+  { id: "mass", label: "Pion mass", title: "A pion at rest",
+    about: "A rest mass is a single-hadron energy at zero momentum. <code>SHEnergyObsInfo</code> still provides the familiar particle facets and now builds a typed key.",
+    fields: [["Scientific key", "<code>EnergyKey</code>"], ["State", "Single hadron · <code>hadron='pi'</code>"],
+      ["Kinematics", "<code>psq=0</code> · <code>frame='lab'</code> when declared by <code>energy_type='elab'</code>"],
+      ["Separate estimate", "Another sample buffer can estimate the same mass. The key stays equal and the sampled result gets its own ref."]],
+    code: 'info = SHEnergyObsInfo(particle="pi", psq=0,\n                      energy_type="elab", ensemble_info=ens)\nkey = info.key\nassert key.single_hadron and key.hadron == "pi"\nassert key.sector.psq == 0 and key.frame == "lab"',
+    evidence: [src.energy, src.energyTests, src.energyCollection] },
+  { id: "moving", label: "Moving hadron", title: "The same species at another momentum",
+    about: "The particle name stays the same. A moving single hadron has a different momentum sector and therefore a different scientific key. Normalizing by a reference mass also changes identity.",
+    fields: [["Scientific key", "<code>EnergyKey</code>"], ["State", "Single hadron · <code>hadron='pi'</code>"],
+      ["Kinematics", "<code>psq=1</code> · lab frame"], ["Normalization", "<code>ref_particle='pi'</code> projects to <code>key.normalization</code>. This example supplies metadata for an already normalized result."]],
+    code: 'moving = SHEnergyObsInfo(particle="pi", psq=1,\n                        energy_type="elab", ensemble_info=ens)\nratio = SHEnergyObsInfo(particle="pi", psq=1,\n                       energy_type="elab", ref_particle="pi",\n                       ensemble_info=ens)\nassert ratio.key.normalization == "pi"\nassert ratio.key != moving.key',
+    evidence: [src.keys, src.energyTests] },
+  { id: "level", label: "Assigned level", title: "An interacting level with a threshold assignment",
+    about: "An ordinary spectrum energy identifies a sector, frame and state. An associated noninteracting pair helps interpret the level, so assigning it to an unshifted result preserves the scientific key.",
+    fields: [["Scientific key", "<code>EnergyKey</code>"], ["State", "<code>A1g</code>, <code>psq=0</code> · level 0 · CM frame"],
+      ["Association", "<code>info.ni_particles</code> stores the assigned pair. <code>key.shift</code> stays empty."],
+      ["Names", "A canonical name adds no token. A noncanonical native name remains a <code>token</code> in the key."]],
+    code: 'level = EnergyObsInfo(sector_info=sector, energy_type="ecm",\n                      level_index=0, ensemble_info=ens)\nassigned = level.copy()\nassigned.ni_particles = pair\nassert assigned.key == level.key\nassert assigned.ni_particles == pair',
+    evidence: [src.energy, src.energyTests, src.pycalqTests] },
+  { id: "shift", label: "Shifted energy", title: "An energy relative to a specific threshold",
+    about: "For <code>delab</code> or <code>decm</code>, the subtracted noninteracting reference defines the reported result. The frame and any mass normalization also contribute to the key.",
+    fields: [["Scientific key", "<code>EnergyKey</code>"], ["State", "CM level 0 · <code>energy_type='decm'</code>"],
+      ["Defining reference", "<code>key.shift</code> contains the constituent particles and momenta."],
+      ["Normalization", "<code>key.normalization='pi'</code> marks the reference mass unit separately from the threshold."]],
+    code: 'shifted = EnergyObsInfo(sector_info=sector, energy_type="decm",\n                        level_index=0, ni_particles=pair,\n                        ref_particle="pi", ensemble_info=ens)\nassert shifted.key.shift == pair\nassert shifted.key.normalization == "pi"',
+    evidence: [src.keys, src.energyTests] },
+  { id: "ni", label: "Free energy sum", title: "A noninteracting energy in its own right",
+    about: "An explicit noninteracting sum has its own key class. It identifies the constituent particles at their specified momenta.",
+    fields: [["Scientific key", "<code>NonInteractingEnergyKey</code>"], ["State", "One pion with <code>psq=1</code> and another at rest"],
+      ["Kinematics", "The total momentum sector and the frame live on the key. Each <code>Particle</code> carries its own momentum."],
+      ["Info switch", "Set <code>non_interacting=True</code> with a nonempty constituent list to describe the sum."]],
+    code: 'constituents = (Particle("pi", 1), Particle("pi", 0))\nfree = EnergyObsInfo(psq=1, ni_particles=constituents,\n                     non_interacting=True, ensemble_info=ens)\nassert free.key.particles == constituents\nassert free.key.energy_type == "elab"',
+    evidence: [src.keys, src.energyTests] },
+  { id: "qcmsq", label: "qcmsq", title: "Relative momentum squared for a channel",
+    about: "<code>qcmsq</code> describes a kinematic result for a level. Its channel inputs help determine the reported momentum-squared quantity.",
+    fields: [["Scientific key", "<code>MomentumSquaredKey</code>"], ["State", "Level 0 in the specified momentum-irrep sector"],
+      ["Defining inputs", "<code>key.channel</code> carries the particles in the decay channel."],
+      ["Notebook facet", "<code>energy_type='qcmsq'</code> still distinguishes these values in collection queries."]],
+    code: 'q2 = EnergyObsInfo(sector_info=sector, energy_type="qcmsq",\n                   level_index=0, ni_particles=pair, ensemble_info=ens)\nassert q2.key.level == 0 and q2.key.channel == pair',
+    evidence: [src.keys, src.energyTests] },
+  { id: "target", label: "Energy target", title: "An unshifted lab-energy target",
+    about: "<code>EnergyTarget</code> gives effective-energy and prediction metadata a typed target. Its identity uses the canonical ensemble ID, and the optional ensemble description lets it rebuild an energy info.",
+    fields: [["Target key", "<code>EnergyKey</code> with lab frame · sector · optional local mode and normalization"],
+      ["Target constraints", "The current target type represents an unshifted lab energy with no assigned level or custom token."],
+      ["Description", "The target can keep <code>EnsembleInfo</code> for reconstruction. Two targets with the same ensemble ID and definition compare equal across rebinning."],
+      ["Fit boundary", "<code>SamplingFit</code> parameters currently use named keys. An <code>EnergyTarget</code> is an association on eligible series metadata."]],
+    code: 'from sigmondsamplings.metadata import EnergyTarget\n\ntarget = EnergyTarget.of(sector, ens, rot_idx=2)\nassert target.key.frame == "lab" and target.key.mode == 2\nassert target.energy.ensemble_info == ens',
+    evidence: [src.energyTarget, src.energyTests] },
+  { id: "fit", label: "Two fits", title: "Two estimates of a fitted parameter",
+    about: "Two fits on one ensemble can both output parameter <code>E</code>. The same parameter name yields a shared quantity key. Changes to recorded inputs or fit settings can give them different run refs.",
+    fields: [["Parameter key", "<code>NamedKey</code> · parameter <code>E</code> · output ensemble"],
+      ["Reference chain", "Input estimate refs → fit run ref → output ref selected by parameter, χ², or theory output."],
+      ["Exact selection", "<code>lookup(key, estimate=…)</code> selects an estimate. Key-only lookup reports ambiguity when estimates compete."],
+      ["Physical interpretation", "To record an output as a mass or specific level, explicitly attach the corresponding energy info. The fit itself does not yet accept an energy target for a parameter."]],
+    code: 'from sigmondsamplings.energy_levels import SHEnergyObsInfo\nfrom sigmondsamplings.observable_collection import ObservableCollection\n\n# Two fits of the pion at rest on one ensemble\ne_a, e_b = fit_a.param("E"), fit_b.param("E")\nassert e_a.key == e_b.key and e_a.estimate != e_b.estimate\nboth = ObservableCollection([e_a, e_b])\nselected = both.lookup(e_a.key, estimate=e_b.estimate)\n\nmass_info = SHEnergyObsInfo(particle="pi", psq=0, energy_type="elab",\n                            ensemble_info=selected.ensemble_info)\nmass = selected.with_observable_info(mass_info)\nassert mass.key.hadron == "pi"\nassert mass.estimate.inputs == (selected.estimate,)',
+    evidence: [src.fit, src.fitTests, src.collection] }
+];
+
+const comparisons = [
+  { id: "model", label: "Identity & info",
+    before: "Mutable info fields participate in equality and hashing. A rename can make a set member unreachable, and collections can collapse distinct estimates. Ensemble descriptions could also compare equal while hashing differently.",
+    design: "Use immutable, domain-specific keys that carry an ensemble ID. Give each quantity a separate estimate ref and native record identity. One composed info adds presentation and associations.",
+    current: "Correlators and energies have typed keys and use a canonical <code>EnsembleKey</code>. <code>SigmondData</code> uses key/ref identity. Generic points and derived results store their keys on composed <code>ObservableInfo</code>; correlators and energies keep typed info adapters.",
+    evidence: [src.identity, src.keys, src.identityTests] },
+  { id: "series", label: "Series & arrays",
+    before: "Point and array subclasses carry coordinates and identity through <code>AtObsInfo</code>, <code>ArrayObsInfo</code> and <code>ArrayElementObsInfo</code>. Matrix and cell export could disagree about pivot bindings.",
+    design: "Store aligned infos, keys and estimate refs for array cells. Bind semantic coordinates to array dimensions and give matrix and flat export one authoritative cell metadata path.",
+    current: "A generic series point stores a <code>PointKey</code> and an associated family descriptor in <code>ObservableInfo</code>. Labeled time placeholders become generic series points. Matrix assembly and export carry per-cell refs.",
+    evidence: [src.metadata, src.composedTests, src.correlatorTests] },
+  { id: "storage", label: "Sigmond & pivots",
+    before: "Component grouping could fuse matching name/index rows with different simplicity flags. Pivots with the same settings and labels could reuse an identifier even when solved from different data.",
+    design: "Use one codec for reading, writing and component pairing. Keep the exact native fields and qualify Python operators independently at both endpoints with pivot and mode.",
+    current: "Loader and writer share the native codec. Pivot solves have a 64-character input-derived identifier and an eight-character label. Enriched writes use <code>point</code> at metadata version 1 and continue reading legacy <code>at</code> records.",
+    evidence: [src.nativeTests, src.pivot, src.metadata] },
+  { id: "edits", label: "Notebook edits",
+    before: "Research code often copied observables and assigned to info or data fields. Some metadata-only views shared writable samples.",
+    design: "Move to snapshot edits. Preserve identities on display edits, use explicit reassignment for scientific changes, and make buffers read-only after a warning period.",
+    current: "Sample views are read-only, and in-place changes to a row’s key raise. Use <code>with_display</code>, <code>with_data</code>, <code>named</code>, or <code>reinterpret</code> to get a new snapshot. Use <code>rebind</code> to replace rows from a filtered scope.",
+    evidence: [src.data, src.collectionEdits, src.handoff] },
+  { id: "energy", label: "Energy & fits",
+    before: "Energy meaning lives in <code>EnergyObsInfo</code> and related metadata, with established physical filters and level groupings.",
+    design: "Use typed energy keys for states, frames, shifts and normalizations. Derive fit refs from inputs and model source when available, with a persisted run ID fallback.",
+    current: "Energy infos now produce typed keys. Unshifted level assignments are associations. Arithmetic uses operand keys and input-based refs. Fit parameters use <code>NamedKey</code>, with derived refs for the run and each output.",
+    evidence: [src.energyTests, src.derived, src.fitTests] }
+];
+
+const layerDetails = {
+  quantity: {
+    facts: [
+      ["Family and point", "<code>CorrelatorSeriesKey</code> holds the ensemble, ordered endpoints, Hermitian flag, VEV-subtraction flag and component. <code>CorrelatorKey</code> adds an integer source time and validates that it shares the family’s ensemble."],
+      ["Qualifying an operator", "<code>OperatorKey</code> wraps the existing BL/GI operator and an optional <code>RotationBinding(pivot_id, index)</code>. A correlator has two independent bindings. On this branch the sector is projected from the wrapped operator’s channel."],
+      ["Related keys", "<code>VEVKey</code> binds an operator and component. <code>OverlapKey</code> includes the qualified level and normalization. Effective-energy points use a <code>PointKey</code> with a typed family. Spectrum outputs use <code>EnergyKey</code>, <code>NonInteractingEnergyKey</code> or <code>MomentumSquaredKey</code>."],
+      ["Which spelling to inspect", "Use <code>point.key</code> for the Python quantity and <code>point.observable_info.native_key</code> for the correlator’s native record. The native projection can discard pivot qualification."]
+    ],
+    exampleTitle: "Inspect a selected correlator point",
+    code: 'key = point.key\nassert key == key.series.at(key.time)\nprint(key.sink.rotation, key.source.rotation)\nprint(key.hermitian, key.subtract_vev, key.component)'
+  },
+  estimate: {
+    facts: [
+      ["Imported records", "The digest includes the artifact fingerprint, group and canonical native identity. HDF5 component pairs also include which parts were present. Enriched HDF5 uses its revision UUID, while files without one use path, size and modification time."],
+      ["Buffer-derived results", "The digest covers the observable key, sample context and a hash of the buffer’s dtype, shape and bytes. Changing the bin layout or sampling plan can change the ref even when the quantity key matches."],
+      ["Operation-derived results", "The digest covers the operation, input digests, parameters and output selector. <code>.inputs</code> exposes the ref chain. Arithmetic refs link to operand estimates. <code>SamplingFit</code> links each parameter, χ² or theory output to its run ref."],
+      ["Array fallback", "An array with a complete set of cell refs derives a ref without reading sample bytes. Where cell refs are absent, the array falls back to the sample buffer."]
+    ],
+    exampleTitle: "Inspect provenance on a sampled result",
+    code: 'ref = point.estimate\nprint(ref.producer, ref.short)\nprint([(parent.producer, parent.short) for parent in ref.inputs])'
+  },
+  storage: {
+    facts: [
+      ["Canonical key versus locator", "<code>NativeObservableKey</code> describes the record. A <code>NativeRow</code> also has the original locator and attributes. An HDF5 group provides the scope for matching and pairing rows."],
+      ["Exact native fields", "Named records retain name, index, simplicity and component. Correlator records retain ordered endpoints, source time, both form flags and component. <code>HermMat</code> records a storage convention."],
+      ["Two independent classifications", "Raw correlators and VEVs are primary and simple. Connected <code>SubVEV</code> correlators are primary and nonsimple. Named records are secondary and carry their own simplicity flag."],
+      ["Enrichment", "Enriched metadata lives in <code>ObsMeta</code> beside <code>Values</code>. The row’s <code>key</code> joins to its dataset. For generic points, <code>point_key</code> holds the scientific-key digest."]
+    ],
+    exampleTitle: "Compare two native records with the same name and index",
+    code: 'from sigmondsamplings.io.native import NativeObservableKey\n\nreal = NativeObservableKey.named("obs_x", 3, True, "re")\nimag = NativeObservableKey.named("obs_x", 3, False, "im")\nassert real.pair_identity != imag.pair_identity'
+  },
+  info: {
+    facts: [
+      ["Current layout", "Read scalar info through <code>point.observable_info</code> and aligned array infos through <code>array.infos</code>. A correlator uses its typed info adapter. Generic points and scalar derived results use <code>ObservableInfo</code>."],
+      ["Where the association lives", "<code>info.association</code> gives the family descriptor for a point and the derivation for an arithmetic result. For effective energy the descriptor holds the prescription and can carry a known energy target."],
+      ["What a display edit does", "<code>with_display</code> copies info and changes the LaTeX label. The new view shares read-only sample storage and preserves the key and estimate ref."],
+      ["Constructing composed info", "<code>ObservableInfo.of(key, association=…, ensemble_info=…)</code> builds info from a stored key. <code>PointObsInfo</code> and <code>DerivedObsInfo</code> remain constructor and <code>isinstance</code> compatibility names."]
+    ],
+    exampleTitle: "Inspect the composed info of an effective-energy point",
+    code: 'from sigmondsamplings.observables.info import ObservableInfo\n\ninfo = effective.sel(time=8).observable_info\nassert type(info) is ObservableInfo\nrebuilt = ObservableInfo.of(\n    info.key, association=info.association, ensemble_info=info.ensemble_info\n)\nassert rebuilt.key == info.key'
+  },
+  context: {
+    facts: [
+      ["Ensemble identity", "<code>EnsembleKey</code> represents a canonical name or a joint member set. <code>EnsembleInfo</code> holds descriptive and binning fields, including lattice extents and counts."],
+      ["Bins and samplings", "Bins carry binned measurements. A sampling buffer includes the full-sample result plus resamples. Nonlinear effective energy takes samplings and operates on each draw, including the full sample."],
+      ["Draw alignment", "The handoff allows a validated file group to supply a declared common sample space. For cross-file joint calculations, matching bootstrap headers leave draw alignment unresolved. The caller assertion interface is still an open decision."],
+      ["Where context affects identity today", "A canonical ensemble key survives valid rebinning. A buffer-derived estimate ref incorporates its context. Scalar arithmetic and fits can carry joint ensemble keys. Some series still depend on ensemble fields such as temporal extent."]
+    ],
+    exampleTitle: "Compare context for two results already selected in Python",
+    code: 'print(first.key.ensemble, second.key.ensemble)\nprint(first.ensemble_info.num_bins, second.ensemble_info.num_bins)\nprint(first.sampling_info, second.sampling_info)'
+  }
+};
+
+const traceDetails = {
+  read: ({time, input}) => ({
+    facts: [
+      ["Record grouping", "Pairing ignores only the component. A simple Re row and a nonsimple Im row remain separate. Equal shapes and compatible shared metadata are required for a matched pair."],
+      ["Canonical aliases", "Long and short XML can refer to the same component. If both spellings are present for that component, the loader reports duplicate canonical keys with both locators."],
+      ["What laziness buys", "Reading the index establishes the native key and import ref from metadata. The lazy sample buffer can be materialized later."],
+      ["Illustrated record", "Input " + input + " supplies the stored diagonal correlator at source time " + time + ". Its ref includes the artifact fingerprint and native record identity. A lone Im row retains its Im identity."]
+    ]
+  }),
+  matrix: ({time}) => ({
+    facts: [
+      ["Layout", "<code>matrix.values</code> has observable axes <code>(time, sink, source)</code>. Its sample buffer has a final sample axis. <code>.infos</code>, <code>.keys</code> and <code>.cell_estimates</code> align on the observable axes."],
+      ["Stored and synthesized cells", "A stored cell can keep its import ref. Completion from the opposite orientation can record <code>flip</code> or <code>conjugate</code>. Averaging two compatible orientations records <code>hermitian_average</code>."],
+      ["Connected assembly", "A request can read stored <code>SubVEV</code> records or derive connected cells. The derived path uses the correlator and both VEV estimates, with a shared resampling plan when starting from bins."],
+      ["Selection coordinates", "The tuple <code>(time=" + time + ", sink=O₂, source=O₂)</code> identifies the cell in this example. Array indices follow the requested layout order."]
+    ],
+    exampleTitle: "Inspect the full cell metadata fields",
+    code: 'values = matrix.values\nprint(values.dims, values.shape, values.data.shape)\nassert values.keys.shape == values.cell_estimates.shape'
+  }),
+  rotate: ({time, pivot}) => ({
+    facts: [
+      ["Numerical path", "<code>SinglePivot</code> solves a fixed basis transformation <code>T</code>. It applies <code>T† C(t) T</code> at each time, using the normalization, solve eigenvectors and column phases."],
+      ["Solve identity", "The ID derives from the recorded input refs, solve settings, basis metadata and source transformation coefficients when supplied. A same-input solve with the same settings gives the same ID."],
+      ["Outputs", "Rotated mode 2 in the example has binding <code>(" + pivot + "…, 2)</code> at both endpoints of the diagonal. An off-diagonal can carry different local mode indices. The transform’s output selector fixes time " + time + " and both endpoints."],
+      ["Older pivot files", "A legacy file can carry an eight-character identifier and no input refs. <code>with_inputs(matrix)</code> upgrades it using its original build matrix and validates the ensemble, basis and convention."]
+    ],
+    exampleTitle: "Inspect the solve and both endpoint bindings",
+    code: 'assert pivot.label == pivot.identifier[:8]\ncell = rotated.values.keys[0, 1, 2]\nprint(cell.sink.rotation, cell.source.rotation)\nprint(rotated.values.cell_estimates[0, 1, 2].inputs)'
+  }),
+  select: ({time}) => ({
+    facts: [
+      ["Position then coordinate", "<code>.isel(operator=2)</code> selects the third operator in the diagonal’s current layout. <code>.sel(time=" + time + ")</code> selects by the stored time value. Reordering the layout does not change the selected cell’s scientific definition."],
+      ["Family binding", "On this branch the selected correlator key exposes its family as <code>point.key.series</code>. The family’s <code>.at(t)</code> builds a point without accessing samples."],
+      ["Projection versus selection", "Selecting a point carries the existing estimate ref. A real projection from a complex sample value can construct a component ref. A source cell already represented by a real buffer can retain its ref."],
+      ["Display interaction", "A label can describe the selected point without changing either identity. Export uses the actual qualified key, component and associated metadata."]
+    ]
+  }),
+  effective: ({time}) => ({
+    facts: [
+      ["Numerical recipe", "A plain forward step of one uses <code>C(" + time + ")</code> and <code>C(" + (time + 1) + ")</code> from each sample draw. The log-ratio construction also applies to the full-sample correlator. The available neighbors and failure policy determine which times survive."],
+      ["Family signature", "<code>EffectiveEnergySeriesKey</code> records the source series, algorithm, step, temporal extent and subtracted constant. Its point adds the source coordinate. A known fit target can live on the descriptor."],
+      ["Selection and plotting", "For this point the label in the time coordinate is <code>" + time + "</code>. The forward step positions it at <code>" + (time + 0.5) + "</code> in a plot."],
+      ["Ref on this branch", "The implementation constructs output samples with <code>from_data</code>. The result’s estimate is buffer-derived. The source family and method remain available through the scientific key."]
+    ],
+    exampleTitle: "Check the coordinate and displayed offset",
+    code: 'point = effective.sel(time=' + time + ')\nassert point.key.time == ' + time + '\nassert effective.ts.axis.offset == 0.5\nprint(point.key.family.algorithm, point.estimate.producer)'
+  }),
+  write: () => ({
+    facts: [
+      ["In memory", "<code>to_collection()</code> flattens array cells into scalar records. Each scalar carries its retained or derived cell ref. Use <code>list(...)</code> for the writer’s sampling-list argument."],
+      ["On disk", "The native component appears under <code>Values</code>. The enriched <code>ObsMeta</code> row links that dataset to version-1 point metadata, including the family descriptor, coordinate and checked digest."],
+      ["On reload", "The metadata recovers the scientific point key and its family. Ref derivation uses the destination artifact and canonical native record, so a result can have the same key with a different estimate ref."],
+      ["Collision behavior", "Distinct Python quantities can project to one native key. Two raw rotated datasets with the same projected name in one destination group raise a collision. Separate groups provide separate native namespaces."]
+    ],
+    exampleTitle: "Compare the two identities after a successful write",
+    code: 'rows = SigmondLoader("effective.hdf5", lazy=True).observables\nloaded = next(row for row in rows if row.key == point.key)\nassert loaded.key == point.key\nassert loaded.estimate != point.estimate'
+  })
+};
+
+const compareDetails = {
+  model: {
+    facts: [
+      ["Which comparison to use", "<code>a.key == b.key</code> asks whether the quantities match. <code>a == b</code> for scalar <code>SigmondData</code> checks the key/ref pair. A sample comparison explicitly reads the buffers and answers a separate question."],
+      ["Example with independent estimates", "Two estimates of <code>C₂₂(t=8)</code> can share the same canonically named ensemble, basis, convention, time and component. Distinct sample results have distinct refs, so the collection can retain both."],
+      ["Collection consequence", "Membership and subtraction use full data identity. Addition concatenates occurrences. <code>lookup(key)</code> reports competing estimates and <code>lookup(key, estimate=…)</code> selects one. <code>to_dict()</code> requires unique keys."],
+      ["Current adapters", "A plain named observable yields a <code>NamedKey</code>. Energy infos return one of three typed energy and kinematic keys. Scalar arithmetic returns a <code>DerivedKey</code> built from the operation and operands."]
+    ],
+    exampleTitle: "Python example using a scalar observable",
+    code: 'from sigmondsamplings.observable_collection import ObservableCollection\n\nupdated = point.with_data(point.data + 0.01)\nassert updated.key == point.key\nassert updated.estimate != point.estimate\nassert len(ObservableCollection([point, updated])) == 2'
+  },
+  series: {
+    facts: [
+      ["Metadata before step 3", "Separate at-coordinate and array info wrappers helped assemble identity. The old matrix-export regression reproduced a pivot binding on the cell path that was lost on the matrix path."],
+      ["Metadata on this branch", "A matrix cell holds its own info with endpoint bindings and source time. Selection and transposition align the data, infos and refs. Arrays expose <code>.keys</code> and <code>.cell_estimates</code> for that layout."],
+      ["Generic array example", "An array labeled by <code>(time, operator)</code> can build placeholder series from its parent identity and non-time coordinates. Each time binds a point to the family for that operator. Stacking the array can preserve those original point identities."],
+      ["Cell representation", "Aligned fields use dense per-cell objects where needed. A generic point’s composed info stores its <code>PointKey</code> and the associated family descriptor."]
+    ],
+    exampleTitle: "Verify that a layout change preserves the selected cell",
+    code: 'values = rotated.values\ncell = values.isel(time=0, sink=1, source=2)\nreordered = values.transpose("source", "time", "sink")\nsame = reordered.isel(time=0, sink=1, source=2)\nassert (cell.key, cell.estimate) == (same.key, same.estimate)'
+  },
+  storage: {
+    facts: [
+      ["Concrete pairing case", "<code>&lt;Info&gt;obs_x 3 s re&lt;/Info&gt;</code> and <code>&lt;Info&gt;obs_x 3 n im&lt;/Info&gt;</code> have the same name and index. The simplicity field gives them different pair identities, so they stay separate."],
+      ["Concrete pivot case", "Two solves can both export an operator called <code>ROT 2</code>. Their Python correlations differ because the operators carry different full pivot identifiers. Their native keys can compare equal."],
+      ["Persistence boundary", "Legacy <code>at</code> and current <code>point</code> records coexist under metadata version 1. On write a point gets a generated name and a <code>point_key</code> digest. Reading verifies that digest."],
+      ["How much round-trips", "Enriched HDF5 can recover supported scientific fields, including rotation bindings, and sample values. Estimate refs are carried in memory up to export. Import creates a ref in the destination artifact’s identity scope."]
+    ],
+    exampleTitle: "Compare Python and Sigmond identity on equivalent cells from separate pivots",
+    code: 'a = rotated_a.values.isel(time=0, sink=2, source=2)\nb = rotated_b.values.isel(time=0, sink=2, source=2)\nassert a.key != b.key\nassert a.observable_info.native_key == b.observable_info.native_key'
+  },
+  edits: {
+    facts: [
+      ["Display only", "<code>with_display(latex=…)</code> copies the info, preserves key and ref, and returns a view of the samples."],
+      ["Same quantity, replacement samples", "<code>with_data(samples)</code> requires the same buffer shape and copies the input. Changed sample contents yield a fresh buffer-derived ref."],
+      ["New scientific meaning", "<code>named(token)</code> builds a <code>NamedKey</code> and links a derived ref to the input. <code>reinterpret(...)</code> applies valid fields for the existing info class, requires a key change, and links the new estimate to its input."],
+      ["Read-only samples", "Assigning <code>.data</code> raises <code>SnapshotEditError</code>. Writing into the NumPy view raises <code>ValueError</code>. Build a separate buffer and pass it to <code>with_data</code> to replace the samples."],
+      ["Scoped collection edits", "<code>obs.update</code> allows in-place presentation edits and raises <code>SnapshotEditError</code> for a change to any key. Use <code>levels.rebind(scope, scope.obs.replace(...))</code> to replace rows in a new collection after validation."],
+      ["Editing info directly", "<code>info.replace(**fields)</code> returns a changed copy. <code>level.reinterpret(energy_type=\"ecm\")</code> also updates a canonical lab-frame name to its CM-frame spelling."]
+    ],
+    exampleTitle: "Change the label or samples of a selected point",
+    code: 'pretty = point.with_display(latex="C_{22}")\nassert (pretty.key, pretty.estimate) == (point.key, point.estimate)\nassert not pretty.data.flags.writeable\n\nsamples = point.data.copy()\nsamples[0] += 0.01\nchanged = point.with_data(samples)\nassert changed.key == point.key\nassert changed.estimate != point.estimate'
+  },
+  energy: {
+    facts: [
+      ["Current notebook workflow", "The energy infos still expose irrep, momentum squared, particle, level index and reference facets. A rest mass is a single-hadron <code>EnergyKey</code> at <code>psq=0</code>."],
+      ["Typed identity", "<code>EnergyKey</code> includes sector, state, frame and defining references. An energy’s <code>rot_idx</code> adds its local mode. The current energy state has no pivot identifier or assignment scheme."],
+      ["Reference and association", "An ordinary level’s noninteracting assignment is an info association. An energy shift includes its reference in <code>key.shift</code>. An explicit free sum uses <code>NonInteractingEnergyKey</code> and <code>qcmsq</code> uses <code>MomentumSquaredKey</code>."],
+      ["Fit output boundary", "<code>fit.param(\"E\")</code> has a <code>NamedKey</code> and an output ref linked to the run. Fit runs record input estimates, model identity and configuration. A physical mass or level key comes from explicit energy metadata."]
+    ],
+    exampleTitle: "Find pion rest-mass estimates and inspect their typed keys",
+    code: 'pions = levels.single_hadron_spectra.filter(particle="pi", psq=0)\nfor mass in pions:\n    print(mass.key.hadron, mass.key.sector.psq, mass.estimate)'
+  }
+};
+
+const statuses = [
+  { kind: "deviation", title: "Generic point and derived infos are composed",
+    body: "<code>PointObsInfo</code> and <code>DerivedObsInfo</code> construct <code>ObservableInfo</code> and check the stored key’s type in <code>isinstance</code>. Energy and correlator infos remain typed adapters. The persisted record kinds are unchanged.",
+    evidence: [src.info, src.composedTests] },
+  { kind: "deviation", title: "In-place identity and sample edits now raise",
+    body: "User code that changes identity in place or assigns <code>.data</code> raises <code>SnapshotEditError</code>. Element writes through the sample view raise <code>ValueError</code>, including after lazy materialization. Use <code>info.replace</code> for an info copy, <code>reinterpret</code> for a new key, and <code>with_data</code> for new samples of the same quantity.",
+    evidence: [src.data, src.identityTests, src.collectionEdits] },
+  { kind: "deviation", title: "Derived and prediction family keys landed early",
+    body: "<code>DerivedSeriesKey</code> and <code>PredictionSeriesKey</code> moved into step 3. Step 4 switched arithmetic operands to digests of their keys. Time-aligned arithmetic uses the family or correlator series and carries the coordinate on each result point.",
+    evidence: [src.keys, src.derived] },
+  { kind: "deviation", title: "New point record kind, metadata version 1",
+    body: 'The writer emits kind <code>"point"</code> with a verified <code>point_key</code> digest. Version-1 <code>"at"</code> records still load after their identity and storage name are checked. Re-export gives them the point key’s generated name.',
+    evidence: [src.metadata, src.elements] },
+  { kind: "deviation", title: "Labeled time placeholders became series points",
+    body: "The array keeps a plain parent info. Placeholder cells on a labeled time dimension get a family built from the parent record and non-time coordinates. Stacking copies can therefore preserve equal cell keys. <code>name_fn</code> covers non-time placeholders.",
+    evidence: [src.data, src.correlatorTests] },
+  { kind: "deviation", title: "Full pivot digest is identity; eight characters are for display",
+    body: "Pivot files persist input refs. Older files keep their eight-character legacy identifier until <code>legacy.with_inputs(matrix)</code> re-derives it with the original inputs. The new digest includes the input refs, settings and source coefficients.",
+    evidence: [src.pivot, src.correlatorTests] },
+  { kind: "deviation", title: "Matrix refs derive from cell refs",
+    body: "An array with refs for all of its cells can derive an identity without reading sample buffers. Matrix assembly records mirroring, Hermitian averaging, resampling and VEV subtraction where applicable. A basis change keeps refs for cells copied by unit selection and derives the changed cells’ refs.",
+    evidence: [src.data, src.matrix, src.correlatorTests] },
+  { kind: "gap", title: "Several estimate producers still use sample buffers",
+    body: "Rebinning, <code>from_data</code> and effective energy still compute refs from samples and context. Scalar and array arithmetic now derive refs from operand refs. Some prediction, model-function and χ² helper outputs outside <code>SamplingFit</code> still derive refs from their buffers.",
+    evidence: [src.data, src.effective, src.handoff] },
+  { kind: "gap", title: "Full ensemble descriptions still leak into some keys",
+    body: "Some series wrapped from non-placeholder cells still use <code>observable_record</code> with an ensemble description. A derived series can also use the operand’s temporal extent. Scalar arithmetic identity now uses digests of operand keys and canonical ensemble IDs.",
+    evidence: [src.metadata, src.handoff] },
+  { kind: "gap", title: "Energy mode keys still lack pivot and assignment qualification",
+    body: "<code>EnergyKey.mode</code> records <code>rot_idx</code>. Two energy results with the same sector and mode from different pivots can therefore share a key if their other fields agree. Assigned level keys use a level index without a named assignment scheme.",
+    evidence: [src.energy, src.keys, src.handoff] },
+  { kind: "gap", title: "Fit parameters use named keys and partial provenance",
+    body: "<code>SamplingFit</code> parameters use <code>NamedKey</code>. Assign physical energy metadata explicitly to get an <code>EnergyKey</code>. Fit refs capture the recorded configuration and eligible function source. Call-level <code>x0</code> overrides, referenced globals, and helper source can fall outside that identity.",
+    evidence: [src.fit, src.fitTests, src.handoff] },
+  { kind: "gap", title: "Joint ensemble identity differs across result types",
+    body: "Scalar arithmetic and fits can carry joint ensemble keys. Time-aligned results can still use the <code>indep</code> placeholder. Prediction series comparisons can still include a target’s full ensemble description even when the standalone targets compare equal.",
+    evidence: [src.derived, src.fitTests, src.handoff] },
+  { kind: "gap", title: "Some handoff accessor examples are ahead of this branch",
+    body: "The handoff illustrates <code>.ts.key</code>, <code>.ts.keys</code> and array <code>.estimates</code>. The checked-in API exposes <code>.sel(time=t).key</code>, <code>.keys</code> and <code>.cell_estimates</code>. A selected correlator key exposes its family as <code>.series</code>; an effective-energy point uses <code>.family</code>.",
+    evidence: [["TimeSeriesView", "../sigmondsamplings/time_series.py"], src.data, src.keys] },
+  { kind: "gap", title: "HDF5 reload assigns a fresh import ref for the destination",
+    body: "The in-memory cells carry refs through selection and into <code>to_collection()</code>. The current writer stores the supported point or rotation metadata. Reload assigns an import ref from the destination artifact fingerprint and native record. Handoff-level estimate-ref persistence across a file round trip remains future work.",
+    evidence: [src.writer, src.loader, src.handoff] },
+  { kind: "gap", title: "Live real-number Sigmond cases need a real build",
+    body: "All 20 golden pivot cases passed, including the real-number fixtures. The nine live real-number cases require a separate Sigmond executable build. Step 5 used the complex build for live checks.",
+    evidence: [["Sigmond pivot oracle tests", "../tests/test_pivot_oracle.py"], src.handoff] },
+  { kind: "gap", title: "The library can still mutate objects internally",
+    body: "The identity edit guard checks the calling module, so code inside the library can still set identity fields while building objects. The public sample view is read-only and the private buffer remains writable.",
+    evidence: [src.data, src.info, src.handoff] },
+  { kind: "gap", title: "Sampling metadata replacement keeps the estimate ref",
+    body: "<code>samp.replace</code> returns a copy. Changing the sampling plan on a row with a buffer-derived ref leaves that ref as it was.",
+    evidence: [src.collectionEdits, src.handoff] },
+  { kind: "gap", title: "Collection queries still read info attributes",
+    body: "<code>filter</code> and <code>group_by</code> still query info attributes. Energy keys expose the same facet names.",
+    evidence: [src.collection, src.handoff] },
+  { kind: "finding", title: "Temporal extent can disappear on a file round trip",
+    body: "With missing spatial extent, a file can reload with <code>temporal_extent=None</code>. A stored time-aligned derived record can then fail its identity check. The handoff identifies this as a pre-existing bug that remains open.",
+    evidence: [src.handoff] },
+  { kind: "finding", title: "ObsMeta reserves the field name key",
+    body: "<code>ObsMeta</code> uses <code>key</code> to join a row to its dataset. The point digest uses <code>point_key</code> so the metadata join and scientific identity can both be checked.",
+    evidence: [src.obsmeta, src.metadata] },
+  { kind: "finding", title: "The metadata decoder checks one shared version",
+    body: 'The decoder checks records against the module’s <code>VERSION</code>. Compatibility is handled by recognizing another record kind at version 1: <code>"point"</code> alongside legacy <code>"at"</code>.',
+    evidence: [src.metadata, src.handoff] },
+  { kind: "finding", title: "Some older fit-spectrum files have an unsupported layout",
+    body: "A June 2025 Sigmond file with a single root <code>Info</code> beside nested observable groups fails to load. The same layout also fails on a pre-redesign commit. Later SigmondSamplings copies of those files load.",
+    evidence: [src.loader, src.handoff] },
+  { kind: "finding", title: "ss edit --only reapplies its scope after retagging",
+    body: "If <code>--where energy_type=delab</code> is followed by <code>--set energy_type=elab --only</code>, the edited rows no longer match the scope. The command has no rows to write. Step 4 had the same behavior.",
+    evidence: [src.handoff] },
+  { kind: "finding", title: "Generic point coordinates distinguish 8 from 8.0",
+    body: "Python equality treats the two values as equal. Generic <code>PointKey</code> preserves <code>value_type</code> so those coordinates remain distinct. Correlator time uses its own integer source-time key.",
+    evidence: [src.keys, src.elements] }
+];
+
+const byId = id => document.getElementById(id);
+const links = sources => '<div class="inline-links">' + sources.map(([label, href]) =>
+  '<a href="' + href + '">' + label + '</a>').join("") + '</div>';
+
+function codeBlock(value) {
+  const pre = document.createElement("pre");
+  const code = document.createElement("code");
+  code.textContent = value;
+  pre.append(code);
+  return pre;
+}
+
+function showRecord(id, rows) {
+  byId(id).innerHTML = rows.map(([label, value]) =>
+    '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>').join("");
+}
+
+function showDetails(id, detail) {
+  const panel = byId(id);
+  panel.innerHTML = '<dl class="deep-grid">' + detail.facts.map(([term, definition]) =>
+    '<div class="mini"><dt>' + term + '</dt><dd>' + definition + '</dd></div>').join("") + '</dl>';
+  if (detail.code) {
+    panel.insertAdjacentHTML("beforeend", '<h4 class="example-title">' + detail.exampleTitle + '</h4>');
+    panel.append(codeBlock(detail.code));
+  }
+}
+
+function installChoices(id, entries, initial, render, contents = entry => entry.label) {
+  const group = byId(id);
+  for (const entry of entries) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "choice";
+    button.dataset.choice = entry.id;
+    button.innerHTML = contents(entry);
+    group.append(button);
+  }
+  function activate(value) {
+    for (const button of group.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.choice === value));
+    }
+    render(entries.find(entry => entry.id === value));
+  }
+  group.addEventListener("click", event => {
+    const button = event.target.closest("button[data-choice]");
+    if (button && group.contains(button)) activate(button.dataset.choice);
+  });
+  activate(initial);
+}
+
+installChoices("layer-buttons", layers, "quantity", layer => {
+  byId("layer-detail").innerHTML = '<div class="eyebrow">' + layer.type + '</div><h3>' + layer.title + '</h3><p>' + layer.body +
+    '</p><dl class="split"><div class="mini"><dt>Preserves this identity</dt><dd>' + layer.keep +
+    '</dd></div><div class="mini"><dt>Can change this identity</dt><dd>' + layer.change + '</dd></div></dl>' +
+    links(layer.evidence);
+  showDetails("layer-deep", layerDetails[layer.id]);
+}, layer => layer.label + '<code>' + layer.type + '</code>');
+
+let step = traceSteps[0];
+let input = "A";
+const sourceTime = byId("source-time");
+const pivotLabels = { A: "a41e6d02", B: "e59b73c1" };
+
+function renderTrace() {
+  const time = Number(sourceTime.value);
+  const context = { time, input, pivot: pivotLabels[input] };
+  const record = step.render(context);
+  byId("time-value").value = time;
+  const detail = byId("step-detail");
+  detail.innerHTML = '<h3>' + step.action + '</h3><p>' + step.about + '</p>';
+  detail.append(codeBlock(record.code));
+  detail.insertAdjacentHTML("beforeend", links(step.evidence));
+  const rows = [["Scientific key", record.key], ["Estimate ref", record.ref],
+    ["Sigmond record", record.native], ["What to notice", record.detail]];
+  showRecord("step-record", rows);
+  showDetails("trace-deep", traceDetails[step.id](context));
+}
+installChoices("step-buttons", traceSteps, "read", entry => {
+  step = entry;
+  renderTrace();
+}, entry => '<small>' + (traceSteps.indexOf(entry) + 1) + '</small>' + entry.label);
+
+byId("matrix-buttons").addEventListener("click", event => {
+  const button = event.target.closest("button[data-matrix]");
+  if (!button) return;
+  input = button.dataset.matrix;
+  for (const choice of byId("matrix-buttons").children) {
+    choice.setAttribute("aria-pressed", String(choice === button));
+  }
+  renderTrace();
+});
+sourceTime.addEventListener("input", renderTrace);
+
+installChoices("lab-buttons", lab, "display", example => {
+  byId("lab-result").innerHTML = example.tags.map(tag => '<span class="tag">' + tag + '</span>').join("") +
+    '<p>' + example.body + '</p>' + links(example.evidence);
+});
+
+installChoices("energy-buttons", energyCases, "mass", example => {
+  const detail = byId("energy-detail");
+  detail.innerHTML = '<h3>' + example.title + '</h3><p>' + example.about + '</p>';
+  detail.append(codeBlock(example.code));
+  detail.insertAdjacentHTML("beforeend", links(example.evidence));
+  showRecord("energy-record", example.fields);
+});
+
+installChoices("compare-buttons", comparisons, "model", topic => {
+  const eras = [
+    { label: "Before", title: "Pre-redesign code", body: topic.before, tagClass: "", evidence: [] },
+    { label: "Design", title: "December handoff", body: topic.design, tagClass: " plan", evidence: [src.handoff] },
+    { label: "Implemented", title: "Steps 0–5", body: topic.current, tagClass: "", evidence: topic.evidence }
+  ];
+  byId("compare-grid").innerHTML = eras.map(era =>
+    '<article class="card era' + (era.label === "Implemented" ? ' current' : '') + '"><span class="tag' +
+    era.tagClass + '">' + era.label + '</span><h3>' + era.title + '</h3><p>' + era.body + '</p>' +
+    (era.evidence.length ? links(era.evidence) : '') + '</article>').join("");
+  showDetails("compare-deep", compareDetails[topic.id]);
+});
+
+const statusKinds = {
+  deviation: { label: "Deviation", class: "" },
+  gap: { label: "Gap", class: " plan" },
+  finding: { label: "Finding", class: " warn" }
+};
+byId("status-list").innerHTML = statuses.map(entry => {
+  const kind = statusKinds[entry.kind];
+  return '<details data-kind="' + entry.kind + '"><summary>' + entry.title + ' <span class="tag' + kind.class +
+    '">' + kind.label + '</span></summary><div class="status-body"><p>' + entry.body + '</p>' +
+    links(entry.evidence) + '</div></details>';
+}).join("");
+
+installChoices("status-buttons", [
+  { id: "all", label: "All" }, { id: "deviation", label: "Deviations" },
+  { id: "gap", label: "Gaps" }, { id: "finding", label: "Findings" }
+], "all", filter => {
+  let visible = 0;
+  for (const details of byId("status-list").children) {
+    details.hidden = filter.id !== "all" && details.dataset.kind !== filter.id;
+    if (!details.hidden) visible++;
+  }
+  byId("status-count").textContent = visible + " entries shown";
+});
+
+const views = Array.from(document.querySelectorAll("[data-view]"));
+const navLinks = Array.from(document.querySelectorAll(".nav a"));
+function showView() {
+  const hash = window.location.hash.slice(1);
+  if (hash === "main") return;
+  const active = views.find(view => view.id === hash) || views[0];
+  for (const view of views) view.hidden = view !== active;
+  for (const link of navLinks) {
+    if (link.hash.slice(1) === active.id) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+}
+window.addEventListener("hashchange", showView);
+showView();
+</script>
+</body>
+</html>

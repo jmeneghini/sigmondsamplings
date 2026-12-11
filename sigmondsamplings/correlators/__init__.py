@@ -1,8 +1,8 @@
 """
 Operators, correlators and correlation matrices for Sigmond data.
 
-Labels (:mod:`.operators`, :mod:`.keys`) and the correlator/VEV observable
-infos (:mod:`.observables`) are pure Python and import eagerly. The data layer
+Labels (:mod:`.operators`, :mod:`.native_keys`) and the correlator/VEV observable
+infos (:mod:`.observables`) import eagerly. The data layer
 (:mod:`.index`, :mod:`.matrix`) and the calculators (:mod:`.effective`), which
 need NumPy and xarray, are imported on first use.
 """
@@ -54,7 +54,7 @@ if TYPE_CHECKING:
         solve_gevp as solve_gevp,
     )
 
-from .keys import (
+from .native_keys import (
     CorrelatorAtTimeInfo,
     CorrelatorInfo,
     CorrelatorMatrixInfo,

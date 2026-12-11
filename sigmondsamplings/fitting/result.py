@@ -38,12 +38,12 @@ import numpy as np
 from scipy.stats import chi2 as _chi2_dist
 
 if TYPE_CHECKING:
+    from ..data import SigmondData
+    from ..observables.context import SectorInfo
+    from ..observables.series import EnergyTarget
     from ..plotting import SamplingPlotter
     from ..sampling import SigmondSampling
     from ..stats import SamplingStats
-    from ..data import SigmondData
-    from ..info import SectorInfo
-    from ..metadata import EnergyTarget
 
 __all__ = ["FitResult"]
 
@@ -343,20 +343,44 @@ class FitResult:
 
     def model_func(
         self,
-        func: Callable,
+        func: Callable | None,
         latex_str: str | None = None,
         independent_var_latex: str | None = None,
+        *,
+        evaluate_grid: Callable | None = None,
+        drop_failed: bool = False,
     ):
-        """Build a :class:`~sigmondsamplings.fitting.model_func.SigmondModelFunc` for plotting/propagation."""
+        """Build a :class:`~sigmondsamplings.fitting.model_func.SigmondModelFunc` for plotting/propagation.
+
+        ``evaluate_grid`` is the model's optional whole-curve hook; see
+        :class:`~sigmondsamplings.fitting.model_func.SigmondModelFunc`.
+
+        A failed resample keeps the full-sample parameters, so left in it would
+        add copies of the central curve to every band. ``drop_failed`` excludes
+        the resamples in :attr:`failures` from numeric-x statistics (bootstrap
+        only; see :meth:`SigmondModelFunc.set_valid_slots`).
+        """
         from ..observable_collection import ObservableCollection
         from .model_func import SigmondModelFunc
 
-        return SigmondModelFunc(
+        model = SigmondModelFunc(
             func,
             ObservableCollection(list(self.params)),
             latex_str=latex_str,
             independent_var_latex=independent_var_latex,
+            evaluate_grid=evaluate_grid,
         )
+        if drop_failed and self.n_failed and len(self.failures) != self.n_failed:
+            raise ValueError(
+                f"{self.n_failed} resample fit(s) failed but only {len(self.failures)} are "
+                "identified (the result was stored without per-resample records), so they "
+                "cannot be dropped"
+            )
+        if drop_failed and self.failures:
+            valid = np.ones(model.sampling_info.num_resamplings + 1, dtype=bool)
+            valid[list(self.failures)] = False
+            model.set_valid_slots(valid)
+        return model
 
     def summary(self) -> dict[str, Any]:
         """Compact dict of the scalar diagnostics for logging/printing."""
@@ -742,7 +766,7 @@ class FitResult:
             chi2_val = float(chi_squared.full_sample_value)
         else:
             # stub: zero-filled chi2 using the first param's sampling info
-            from ..info import ObservableInfo
+            from ..observables.info import ObservableInfo
             from ..sampling import SigmondSampling
 
             ref = param_samplings[0]

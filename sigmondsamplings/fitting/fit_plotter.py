@@ -8,8 +8,8 @@ still matplotlib-only.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -17,9 +17,11 @@ from matplotlib.collections import LineCollection
 
 import slat.plotting as slp
 from slat.plotting.lifecycle import figure_factory
+from slat.plotting.text import ensure_math
 
 from ..colors import COLORS
 from ..observable_collection import ObservableCollection
+from ..plot_contracts import FitPlotStyle
 from ..plotting._util import resolve_axes
 from ..rcparams import rc
 from ..sampling import SigmondSampling
@@ -50,100 +52,6 @@ _ANNOTATION_ANCHORS: dict[str, tuple[float, float, str, str]] = {
 
 
 @dataclass
-class FitPlotStyle:
-    """Per-element styling for :func:`plot_fit_result`.
-
-    Any color field left as ``None`` resolves to the rc-derived primary fit
-    color. ``confidence_level=None`` resolves to ``rc["plot.confidence_level"]``.
-    ``band_label=None`` auto-formats from the confidence level; other labels
-    set to ``None`` are left out of the legend.
-
-    Every element also has a ``*_kwargs`` dict that is passed to the backend
-    call as its ``native`` escape (matplotlib or plotly keywords), overriding
-    the typed fields on conflict.
-    """
-
-    confidence_level: float | None = None
-    fit_color: str | None = None
-
-    # Data points: error bars where x is exact, ellipses where x is sampled
-    show_data: bool = True
-    data_color: str = "black"
-    data_marker: str = "o"
-    data_markersize: float = 4.0
-    data_capsize: float = 3.0
-    data_label: str | None = "data"
-    data_kwargs: dict[str, Any] = field(default_factory=dict)
-
-    # Confidence ellipses for data points with a sampled x
-    show_confidence_ellipses: bool = True
-    ellipse_facecolor: str | None = None  # None -> fit_color
-    ellipse_edgecolor: str = "black"
-    ellipse_alpha: float = 0.35
-    ellipse_linewidth: float = 1.0
-    ellipse_center_color: str | None = None  # None -> data_color
-    ellipse_center_markersize: float = 3.0
-    # See SamplingStats.confidence_ellipse_params. The defaults center each
-    # ellipse where an error bar would sit and make its projections the
-    # error-bar widths, robust to heavy bootstrap tails.
-    ellipse_center: Literal["full", "mean"] = "full"
-    ellipse_coverage: Literal["marginal", "joint"] = "marginal"
-    ellipse_estimator: Literal["auto", "robust", "covariance"] = "auto"
-    ellipse_kwargs: dict[str, Any] = field(default_factory=dict)
-
-    # The model evaluated at each data x (the curve's value there, not data)
-    show_model_at_data: bool = False
-    model_at_data_label: str | None = "model at data"
-
-    # Bootstrap cloud of the data (or of the model at data without y_values)
-    show_bootstrap_cloud: bool = False
-    cloud_color: str = "0.35"
-    cloud_alpha: float = 0.12
-    cloud_size: float = 2.0  # marker diameter in points
-    cloud_kwargs: dict[str, Any] = field(default_factory=dict)
-
-    # Confidence band
-    show_confidence_band: bool = True
-    band_color: str | None = None  # None -> fit_color
-    band_alpha: float = 0.22
-    band_label: str | None = None  # None -> auto from confidence_level
-    band_kwargs: dict[str, Any] = field(default_factory=dict)
-
-    # Resample-mean fit line
-    show_mean: bool = True
-    mean_color: str | None = None  # None -> fit_color
-    mean_linewidth: float = 2.0
-    mean_label: str | None = "resample mean"
-    mean_kwargs: dict[str, Any] = field(default_factory=dict)
-
-    # Full-sample fit line
-    show_full: bool = True
-    full_color: str = "black"
-    full_linewidth: float = 1.5
-    full_linestyle: str = "--"
-    full_label: str | None = "full sample"
-    full_kwargs: dict[str, Any] = field(default_factory=dict)
-
-    # Axes
-    title: str | None = None
-    xlabel: str | None = None  # None -> auto from model
-    ylabel: str | None = None  # None -> auto from model
-    grid: bool = True
-    grid_alpha: float = 0.25
-    show_legend: bool = True
-    legend_loc: str | None = None
-    legend_frameon: bool = False
-    legend_fontsize: float | None = None
-
-    # Fit-summary annotation box (params + metrics)
-    display_params: bool = False
-    metrics: Iterable[str] | None = None  # e.g. ["chi_squared", "chi2_per_dof", "aic"]
-    annotation_loc: str = "upper right"
-    annotation_fontsize: float | None = None
-    annotation_kwargs: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
 class _ResolvedStyle:
     """A FitPlotStyle with rc/None-derived fallbacks already resolved."""
 
@@ -157,10 +65,12 @@ class _ResolvedStyle:
     style: FitPlotStyle
 
 
-def _resolve_style(style: FitPlotStyle | None) -> _ResolvedStyle:
+def _resolve_style(
+    style: FitPlotStyle | None, confidence_level: float | None, sampling_method: str
+) -> _ResolvedStyle:
     style = style or FitPlotStyle()
 
-    cl = style.confidence_level
+    cl = confidence_level
     if cl is None:
         cl = rc["plot.confidence_level"]
 
@@ -176,7 +86,13 @@ def _resolve_style(style: FitPlotStyle | None) -> _ResolvedStyle:
         ellipse_center_color=style.ellipse_center_color or style.data_color,
         band_color=style.band_color or primary,
         mean_color=style.mean_color or primary,
-        band_label=(style.band_label if style.band_label is not None else f"{cl * 100:.0f}% band"),
+        band_label=(
+            style.band_label
+            if style.band_label is not None
+            else f"{cl * 100:.0f}% band"
+            if sampling_method == "bootstrap"
+            else "mean ± standard error"
+        ),
         style=style,
     )
 
@@ -194,10 +110,12 @@ def plot_fit_result(
     x_fit_values: np.ndarray | None = None,
     x_fit_range: tuple[float, float] | None = None,
     n_fit_points: int = 200,
+    fit_support: tuple[float, float] | None = None,
     show_fit: bool = True,
     model_latex_str: str | None = None,
     independent_var_latex: str | None = None,
     style: FitPlotStyle | None = None,
+    confidence_level: float | None = None,
 ) -> slp.Axes:
     """Plot data and a fitted model's band against exact or sampled x-values.
 
@@ -214,39 +132,98 @@ def plot_fit_result(
         figsize, backend: For the new figure when ``axes`` is omitted.
         x_fit_values, x_fit_range, n_fit_points: Where the model band is
             evaluated; by default 10% beyond the data on each side.
+        fit_support: The x interval the fitted data constrain. The curve
+            outside it is drawn as an extrapolation, with
+            ``style.extrapolation_linestyle`` and
+            ``style.extrapolation_band_alpha`` and no legend entry; ``None``
+            draws the whole curve alike. Evaluation is unchanged, so both
+            parts share one grid and branch reference.
         show_fit: Draw the model band and lines.
         model_latex_str, independent_var_latex: Labels for a raw callable.
         style: Per-element styling, see :class:`FitPlotStyle`.
+        confidence_level: Coverage of bootstrap bands and error bars;
+            ``rc["plot.confidence_level"]`` when omitted. Jackknife bands use
+            mean ± standard error. A statistical choice, so it is an argument
+            rather than part of the style.
+
+    Without the band and the resample mean (``show_confidence_band`` and
+    ``show_mean`` both false) the model is evaluated at its full-sample
+    parameters only and never at the resamples. A non-finite model value
+    splits the band and lines there instead of joining across it. Grid-hook
+    models use one combined grid for the curve and any exact-x model markers
+    or model cloud, so all use the same branch reference.
 
     Returns:
         The Axes drawn on (``axes.native`` is the backend's own object).
     """
-    resolved = _resolve_style(style)
-    s = resolved.style
-
     model = _resolve_model(
         model_func,
         fit_result,
         model_latex_str=model_latex_str,
         independent_var_latex=independent_var_latex,
     )
+    resolved = _resolve_style(style, confidence_level, model.sampling_info.method)
+    s = resolved.style
     x_samplings = _as_x_samplings(x_values, model, independent_var_latex)
     if len(x_samplings) == 0:
         raise ValueError("x_values must contain at least one value")
     y_samplings = None if y_values is None else _as_y_samplings(y_values, len(x_samplings))
     x_has_noise = [_sampling_has_variation(x) for x in x_samplings]
+    if y_samplings is not None:
+        # Invalid slots cannot supply an interval. Keep their central marker
+        # and any requested raw cloud without silently dropping samples.
+        x_has_noise = [noisy or not np.isfinite(x.data).all() or not np.isfinite(y.data).all()
+                       for noisy, x, y in zip(x_has_noise, x_samplings, y_samplings)]
+
+    if fit_support is not None and not (
+        all(np.isfinite(fit_support)) and fit_support[0] < fit_support[1]
+    ):
+        raise ValueError("fit_support must be finite and increasing")
 
     axes = resolve_axes(axes, figsize=figsize, backend=backend)
 
+    x_fit = (
+        _x_fit_grid(x_samplings, x_fit_values, x_fit_range, n_fit_points)
+        if show_fit else np.array([], dtype=float)
+    )
+    need_model_at_data = s.show_model_at_data or (s.show_bootstrap_cloud and y_samplings is None)
+    model_grid, curve_indices = None, None
+    if (show_fit or need_model_at_data) and model.evaluate_grid is not None:
+        # Grid hooks may choose a branch from the whole curve. The curve and
+        # exact-x markers must see the same grid, including points outside the
+        # displayed fit range; separate scalar calls can choose another branch.
+        x_data = np.array([x.full_sample_value for x in x_samplings])
+        reference = x_fit if show_fit or x_fit_values is None else np.asarray(x_fit_values)
+        model_grid = np.unique(np.r_[reference, x_data])
+        if any(x_has_noise):
+            coordinates = np.concatenate([x.data for x in x_samplings])
+            coordinates = coordinates[np.isfinite(coordinates)]
+            if coordinates.size:
+                model_grid = np.unique(np.r_[model_grid, coordinates.min(), coordinates.max()])
+        # Keep a usable branch reference between outlying points and the
+        # displayed curve, not just at their endpoints.
+        if model_grid.size and (model_grid[0] < x_fit.min(initial=np.inf) or model_grid[-1] > x_fit.max(initial=-np.inf)):
+            model_grid = np.unique(np.r_[model_grid, np.linspace(model_grid[0], model_grid[-1], max(200, len(x_fit)))])
+        curve_indices = np.searchsorted(model_grid, x_fit)
+
     if show_fit:
-        x_fit = _x_fit_grid(x_samplings, x_fit_values, x_fit_range, n_fit_points)
-        _plot_model_band(axes, model, x_fit, resolved)
+        _plot_model_band(
+            axes, model, model_grid if model_grid is not None else x_fit, resolved,
+            indices=curve_indices, fit_support=fit_support,
+        )
 
     model_at_data = None
-    if s.show_model_at_data or (s.show_bootstrap_cloud and y_samplings is None):
-        model_at_data = [
-            model(x if noisy else x.full_sample_value) for x, noisy in zip(x_samplings, x_has_noise)
-        ]
+    if need_model_at_data:
+        if model_grid is not None and any(x_has_noise):
+            model_at_data = model(x_samplings, reference_x=model_grid)
+        elif model_grid is not None:
+            values = model(model_grid)
+            model_at_data = [values[i] for i in np.searchsorted(model_grid, x_data)]
+        else:
+            model_at_data = [
+                model(x if noisy else x.full_sample_value)
+                for x, noisy in zip(x_samplings, x_has_noise)
+            ]
 
     if s.show_bootstrap_cloud:
         _plot_bootstrap_cloud(axes, x_samplings, y_samplings or model_at_data, x_has_noise, resolved)
@@ -298,7 +275,7 @@ def _as_x_samplings(
     if any(isinstance(x, SigmondSampling) for x in values):
         raise TypeError("x_values must be all numeric values or all SigmondSampling objects")
 
-    from ..info import ObservableInfo
+    from ..observables.info import ObservableInfo
 
     x_latex = independent_var_latex or model.independent_var_latex or "x"
     return ObservableCollection(
@@ -360,7 +337,10 @@ def _sampling_yerr(sampling: SigmondSampling, confidence_level: float) -> np.nda
 
 
 def _hover(x: SigmondSampling, y: SigmondSampling, noisy_x: bool) -> str:
-    name = y.observable_info.latex_str or y.observable_info.name
+    # latex_str carries no $ delimiters; without them the hover shows raw LaTeX.
+    name = ensure_math(y.observable_info.latex_str or y.observable_info.name)
+    if not np.isfinite(x.data).all() or not np.isfinite(y.data).all():
+        return f"{name}<br>x = {x.full_sample_value:g}<br>y = {y.full_sample_value:g}<br>invalid resamples: interval unavailable"
     x_text = x.pdg_format() if noisy_x else f"{x.full_sample_value:g}"
     return f"{name}<br>x = {x_text}<br>y = {y.pdg_format()}"
 
@@ -402,7 +382,7 @@ def _plot_points(
             label = None
         for i in noisy:
             x, y = x_samplings[i], y_samplings[i]
-            if ellipses:
+            if ellipses and np.isfinite(x.data).all() and np.isfinite(y.data).all():
                 xs, ys = SamplingStats.confidence_ellipse_polygon(
                     x, y, cl,
                     center=s.ellipse_center,
@@ -427,6 +407,7 @@ def _plot_points(
                 color=resolved.ellipse_center_color,
                 marker=s.data_marker,
                 markersize=s.ellipse_center_markersize,
+                edgecolor=s.ellipse_center_edgecolor,
                 label=label,
                 zorder=10,
                 hover=[_hover(x, y, True)],
@@ -447,6 +428,15 @@ def _plot_bootstrap_cloud(
         y_samples = np.asarray(y.resampled_values, dtype=float)
         xs.append(x.resampled_values if noisy else np.full_like(y_samples, x.full_sample_value))
         ys.append(y_samples)
+    # A vector marker per resample bloats PDFs, so both backends rasterize just
+    # the cloud (plotly as a WebGL trace, drawn above the curve). In plotly,
+    # resamples take no hover, so it reaches the central points beneath.
+    # ``cloud_kwargs`` overrides either default.
+    native = {
+        "matplotlib": {"rasterized": True},
+        "plotly": {"hoverinfo": "skip", "rasterized": True},
+    }.get(axes.backend, {})
+    native.update(s.cloud_kwargs)
     axes.points(
         np.concatenate(xs),
         np.concatenate(ys),
@@ -454,7 +444,7 @@ def _plot_bootstrap_cloud(
         alpha=s.cloud_alpha,
         markersize=s.cloud_size,
         zorder=2,
-        native=s.cloud_kwargs or None,
+        native=native or None,
     )
 
 
@@ -483,43 +473,85 @@ def _plot_model_band(
     model,
     x_fit: np.ndarray,
     resolved: _ResolvedStyle,
+    *,
+    indices: np.ndarray | None = None,
+    fit_support: tuple[float, float] | None = None,
 ) -> None:
     s = resolved.style
-    means, lowers, uppers, fulls = model.evaluate_summary(x_fit, resolved.confidence_level)
+    if s.show_confidence_band or s.show_mean:
+        means, lowers, uppers, fulls = model.evaluate_summary(x_fit, resolved.confidence_level)
+    else:
+        fulls = np.asarray(model.evaluate_full_sample(x_fit), dtype=float)
+    if indices is not None:
+        x_fit, fulls = x_fit[indices], fulls[indices]
+        if s.show_confidence_band or s.show_mean:
+            means, lowers, uppers = means[indices], lowers[indices], uppers[indices]
 
-    with axes.legend_group():
-        if s.show_confidence_band:
-            axes.band(
-                x_fit,
-                lowers,
-                uppers,
-                color=resolved.band_color,
-                alpha=s.band_alpha,
-                label=resolved.band_label,
-                zorder=3,
-                native=s.band_kwargs or None,
-            )
-        if s.show_mean:
+    # Each part is the curve with the other part blanked; the extrapolated
+    # part also keeps its neighbour inside the support, so the two meet there.
+    inside = np.ones(len(x_fit), dtype=bool)
+    if fit_support is not None:
+        inside = (x_fit >= fit_support[0]) & (x_fit <= fit_support[1])
+    outside = ~inside
+    outside[:-1] |= ~inside[1:]
+    outside[1:] |= ~inside[:-1]
+    parts = [(inside, True)] + ([(outside, False)] if not inside.all() else [])
+
+    def only(values, mask):
+        return np.where(mask, values, np.nan)
+
+    for mask, supported in parts:
+        if not mask.any():
+            continue
+        with axes.legend_group():
+            if s.show_confidence_band:
+                label = resolved.band_label if supported else None
+                low, high = only(lowers, mask), only(uppers, mask)
+                for piece in _finite_runs(low, high):
+                    axes.band(
+                        x_fit[piece],
+                        low[piece],
+                        high[piece],
+                        color=resolved.band_color,
+                        alpha=s.band_alpha if supported else s.extrapolation_band_alpha,
+                        label=label,
+                        zorder=3,
+                        native=s.band_kwargs or None,
+                    )
+                    label = None
+            if s.show_mean:
+                axes.line(
+                    x_fit,
+                    only(means, mask),
+                    color=resolved.mean_color,
+                    linewidth=s.mean_linewidth,
+                    linestyle="-" if supported else s.extrapolation_linestyle,
+                    label=s.mean_label if supported else None,
+                    zorder=6,
+                    native=s.mean_kwargs or None,
+                )
+        if s.show_full:
             axes.line(
                 x_fit,
-                means,
-                color=resolved.mean_color,
-                linewidth=s.mean_linewidth,
-                label=s.mean_label,
-                zorder=6,
-                native=s.mean_kwargs or None,
+                only(fulls, mask),
+                color=s.full_color,
+                linewidth=s.full_linewidth,
+                linestyle=s.full_linestyle if supported else s.extrapolation_linestyle,
+                label=s.full_label if supported else None,
+                zorder=7,
+                native=s.full_kwargs or None,
             )
-    if s.show_full:
-        axes.line(
-            x_fit,
-            fulls,
-            color=s.full_color,
-            linewidth=s.full_linewidth,
-            linestyle=s.full_linestyle,
-            label=s.full_label,
-            zorder=7,
-            native=s.full_kwargs or None,
-        )
+
+
+def _finite_runs(*arrays: np.ndarray) -> list[slice]:
+    """Maximal runs of indices where every array is finite, as slices.
+
+    A filled band is one closed polygon on some backends, so a gap must split it
+    into separate bands; lines break at a NaN by themselves.
+    """
+    finite = np.logical_and.reduce([np.isfinite(np.asarray(a, dtype=float)) for a in arrays])
+    edges = np.flatnonzero(np.diff(np.r_[0, finite.astype(int), 0]))
+    return [slice(start, stop) for start, stop in zip(edges[::2], edges[1::2])]
 
 
 def _apply_fit_labels(
@@ -532,9 +564,7 @@ def _apply_fit_labels(
 
     ylabel = s.ylabel
     if ylabel is None:
-        ylabel = _latex_label(model.get_latex_str_with_var()) or getattr(
-            model.func, "__name__", None
-        )
+        ylabel = _latex_label(model.get_latex_str_with_var()) or getattr(model, "name", None)
     xlabel = s.xlabel
     if xlabel is None:
         xlabel = _latex_label(model.independent_var_latex or _x_latex_from_samplings(x_samplings))

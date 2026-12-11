@@ -33,7 +33,8 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 
 from .analysis import _Analyzer, analyzer_for
-from .identity import (
+from .observables.context import EnsembleInfo, SamplingInfo
+from .observables.identity import (
     EstimateRef,
     ObservableKey,
     buffer_digest,
@@ -41,7 +42,7 @@ from .identity import (
     forbid_snapshot_edit,
     samples_ref,
 )
-from .info import EnsembleInfo, ObservableInfo, SamplingInfo
+from .observables.info import ObservableInfo
 
 if TYPE_CHECKING:
     from .time_series import TimeSeriesView

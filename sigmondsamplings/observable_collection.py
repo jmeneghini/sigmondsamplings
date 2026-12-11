@@ -19,7 +19,7 @@ import lazy_loader as lazy
 import numpy as np
 
 from .data import SigmondData
-from .identity import derived_ref, duplicate_key_error, forbid_snapshot_edit
+from .observables.identity import derived_ref, duplicate_key_error, forbid_snapshot_edit
 from .sampling import SigmondSampling
 
 # ``pandas`` is only needed by ``to_dataframe``; defer it via lazy_loader so the
@@ -462,7 +462,7 @@ class ObservableCollection(PandasExportMixin):
         Conversion delegates to each observable's ``as_energy_level`` method and
         therefore remains metadata-only for lazy samplings.
         """
-        from .energy_level_collection import (
+        from .energy.collection import (
             MultiEnsembleEnergyCollection,
             SingleEnsembleEnergyCollection,
         )
@@ -1333,7 +1333,7 @@ class ObservableCollection(PandasExportMixin):
             KeyError: If no row matches.
             ValueError: If rows with different estimates match.
         """
-        from .info import ObservableInfo
+        from .observables.info import ObservableInfo
 
         if isinstance(key, ObservableInfo):
             key = key.key
@@ -1502,7 +1502,7 @@ class ObservableCollection(PandasExportMixin):
         """
         Check if a SigmondSampling or ObsInfo exists in collection.
         """
-        from .identity import ObservableKey
+        from .observables.identity import ObservableKey
         from .sampling import ObservableInfo
 
         if isinstance(item, SigmondData):

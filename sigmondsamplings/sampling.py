@@ -5,7 +5,16 @@ Core sampling classes for handling Sigmond samplings data.
 import numpy as np
 
 from .data import SigmondData
-from .info import INDEP_ENSEMBLE, EnsembleInfo, ObservableInfo, SamplingInfo  # noqa: F401
+from .observables.context import (
+    INDEP_ENSEMBLE as INDEP_ENSEMBLE,
+)
+from .observables.context import (
+    EnsembleInfo as EnsembleInfo,
+)
+from .observables.context import (
+    SamplingInfo as SamplingInfo,
+)
+from .observables.info import ObservableInfo as ObservableInfo
 
 
 class SigmondSampling(SigmondData):
@@ -151,7 +160,7 @@ class SigmondSampling(SigmondData):
             SigmondSampling with energy level ObservableInfo
         """
         # Import here to avoid circular imports
-        from .energy_levels import create_energy_obs_info
+        from .energy.levels import create_energy_obs_info
 
         try:
             new_obs_info = create_energy_obs_info(
@@ -173,9 +182,9 @@ class SigmondSampling(SigmondData):
         without paying for the division - notably the idempotency check in
         ``EnergyLevelMixin.create_ref``.
         """
-        from .energy_levels import EnergyObsInfo, SHEnergyObsInfo
         from .arithmetic import DerivedObsInfo, arithmetic_info
-        from .metadata import PointObsInfo
+        from .energy.levels import EnergyObsInfo, SHEnergyObsInfo
+        from .observables.series import PointObsInfo
 
         if isinstance(self.observable_info, (DerivedObsInfo, PointObsInfo)):
             return arithmetic_info("reference", [self.observable_info, samp.observable_info])

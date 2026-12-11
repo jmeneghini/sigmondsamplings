@@ -21,15 +21,16 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..info import INDEP_ENSEMBLE, ObservableInfo, SamplingInfo
 from ..observable_collection import ObservableCollection
+from ..observables.context import INDEP_ENSEMBLE, SamplingInfo
+from ..observables.info import ObservableInfo
 from ..sampling import SigmondSampling
 
 if TYPE_CHECKING:
-    from ..stats import SamplingStats
     from ..data import SigmondData
-    from ..info import SectorInfo
-    from ..metadata import EnergyTarget
+    from ..observables.context import SectorInfo
+    from ..observables.series import EnergyTarget
+    from ..stats import SamplingStats
 
 __all__ = [
     "SigmondModelFunc",
@@ -96,17 +97,20 @@ class SigmondModelFunc:
 
     def __init__(
         self,
-        func: Callable,
+        func: Callable | None,
         parameter_infos: list[ObservableInfo | str] | ObservableCollection,
         sampling_info: SamplingInfo | None = None,
         latex_str: str | None = None,
         independent_var_latex: str | None = None,
+        *,
+        evaluate_grid: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray] | None = None,
     ):
         """
         Initialize the model function wrapper.
 
         Args:
-            func: Model function f(x, param1, param2, ...)
+            func: Model function f(x, param1, param2, ...). May be ``None`` when
+                ``evaluate_grid`` is given; aligned sampled x uses that hook too.
             parameter_infos: List of ObservableInfo (or parameter names) for each
                 parameter, or an ObservableCollection containing fitted parameter
                 samplings.
@@ -115,6 +119,15 @@ class SigmondModelFunc:
                 is provided.
             latex_str: Optional LaTeX string for the function (e.g., r"A e^{-m{VAR}}" where {VAR} gets replaced)
             independent_var_latex: Optional LaTeX string for independent variable (e.g., r"t" for time)
+            evaluate_grid: Optional numerical evaluation of whole curves,
+                ``evaluate_grid(x, params, slots) -> values``. ``x`` is the 1-D
+                grid, ``params`` has shape ``(len(slots), n_params)`` in model
+                parameter order, and ``slots`` are the sample-axis indices of its
+                rows (0 is the full sample). It returns ``(len(slots), len(x))``;
+                non-finite values mark points where a slot has no valid value.
+                Numeric x then evaluates through this hook rather than ``func``,
+                so a model can process each sample's curve as a whole (e.g. to
+                choose a branch) while statistics stay here.
         """
         parameter_collection = None
         if isinstance(parameter_infos, ObservableCollection):
@@ -124,15 +137,94 @@ class SigmondModelFunc:
         elif sampling_info is None:
             raise ValueError("sampling_info is required when parameter_infos is not a collection")
 
+        if func is None and evaluate_grid is None:
+            raise ValueError("a model needs func, evaluate_grid or both")
         self.func = func
+        self.evaluate_grid = evaluate_grid
+        self.valid_slots: np.ndarray | None = None
         self._initial_parameter_infos = _normalize_parameter_infos(parameter_infos)
         self.sampling_info = sampling_info
         self.latex_str = latex_str
         self.independent_var_latex = independent_var_latex
 
-        self._validate_function_signature(len(self._initial_parameter_infos))
+        if func is not None:
+            self._validate_function_signature(len(self._initial_parameter_infos))
         if parameter_collection is not None:
             self.params = parameter_collection
+
+    # ------------------------------------------------------------------
+    # valid-slot masking (failed refits)
+    # ------------------------------------------------------------------
+
+    def set_valid_slots(self, valid: np.ndarray | None) -> None:
+        """Restrict numeric-x evaluation to the slots in ``valid``.
+
+        ``valid`` is a boolean array over the sample axis (full sample first,
+        length ``num_resamplings + 1``); ``None`` clears the mask. Numeric-x
+        evaluations then use only the valid slots, and their results carry a
+        bootstrap :class:`SamplingInfo` with that many resamples, so means and
+        percentile intervals are taken over the surviving resamples alone.
+        The full sample must be valid. Only bootstrap samplings can drop
+        resamples: a jackknife error is defined by all of its leave-one-out
+        samples. Sampled-x evaluation keeps every slot, with the invalid ones
+        set to NaN.
+        """
+        if valid is None:
+            self.valid_slots = None
+            return
+        valid = np.asarray(valid, dtype=bool)
+        expected = self.sampling_info.num_resamplings + 1
+        if valid.shape != (expected,):
+            raise ValueError(f"valid slots must have shape ({expected},), not {valid.shape}")
+        if not valid[0]:
+            raise ValueError("the full sample (slot 0) cannot be dropped")
+        if valid.all():
+            self.valid_slots = None
+            return
+        if self.sampling_info.method != "bootstrap":
+            raise ValueError(
+                f"only bootstrap resamples can be dropped, not {self.sampling_info.method}: "
+                "its error is defined by all leave-one-out samples"
+            )
+        if valid.sum() < 2:
+            raise ValueError("no valid resample is left to build statistics from")
+        self.valid_slots = valid
+
+    def _valid_index(self) -> np.ndarray | None:
+        return None if self.valid_slots is None else np.flatnonzero(self.valid_slots)
+
+    def _result_sampling_info(self) -> SamplingInfo:
+        """The sampling metadata of numeric-x results: reduced when slots are dropped."""
+        if self.valid_slots is None:
+            return self.sampling_info
+        info = self.sampling_info
+        return SamplingInfo(
+            info.method,
+            int(self.valid_slots.sum()) - 1,
+            seed=info.seed,
+            boot_skip=info.boot_skip,
+            **info.extra_params,
+        )
+
+    def _reduce(self, sampling: SigmondSampling) -> SigmondSampling:
+        """*sampling* restricted to the valid slots (itself without a mask)."""
+        if self.valid_slots is None or sampling.data.shape[-1] != self.valid_slots.size:
+            return sampling
+        return SigmondSampling(
+            sampling.data[self.valid_slots],
+            sampling.observable_info,
+            self._result_sampling_info(),
+            is_complex=sampling.is_complex,
+        )
+
+    def _blank_invalid(self, sampling: SigmondSampling) -> SigmondSampling:
+        """*sampling* with its invalid slots set to NaN (itself without a mask)."""
+        if self.valid_slots is None or sampling.is_complex:
+            return sampling
+        data = np.where(self.valid_slots, sampling.data, np.nan)
+        return SigmondSampling(
+            data, sampling.observable_info, sampling.sampling_info, is_complex=False
+        )
 
     def _validate_function_signature(self, n_params: int) -> None:
         """Validate fixed-arity model functions while allowing ``*params`` models."""
@@ -182,13 +274,20 @@ class SigmondModelFunc:
         """Get parameter names in model order."""
         return [info.name for info in self.parameter_infos]
 
+    @property
+    def name(self) -> str:
+        """The model's name, for labels: its function's, else its grid hook's."""
+        return getattr(self.func if self.func is not None else self.evaluate_grid, "__name__", "model")
+
     @classmethod
     def from_observable_collection(
         cls,
-        func: Callable,
+        func: Callable | None,
         parameter_collection: ObservableCollection,
         latex_str: str | None = None,
         independent_var_latex: str | None = None,
+        *,
+        evaluate_grid: Callable | None = None,
     ) -> SigmondModelFunc:
         """
         Alternative constructor using an ObservableCollection for parameters.
@@ -202,7 +301,14 @@ class SigmondModelFunc:
         Returns:
             SigmondModelFunc instance with parameters already set
         """
-        return cls(func, parameter_collection, None, latex_str, independent_var_latex)
+        return cls(
+            func,
+            parameter_collection,
+            None,
+            latex_str,
+            independent_var_latex,
+            evaluate_grid=evaluate_grid,
+        )
 
     def set_parameters(
         self,
@@ -362,6 +468,8 @@ class SigmondModelFunc:
         self,
         x_values: np.ndarray | list[SigmondSampling] | SigmondSampling,
         output_info: ObservableInfo | None = None,
+        *,
+        reference_x: np.ndarray | None = None,
     ) -> SigmondSampling | list[SigmondSampling]:
         """
         Evaluate model at x_values using internal parameters.
@@ -372,6 +480,8 @@ class SigmondModelFunc:
                      - np.ndarray of fixed x values
                      - Single SigmondSampling for x with uncertainties
                      - List of SigmondSampling objects for multiple x with uncertainties
+            reference_x: Optional numeric reference grid for sampled-x grid
+                hooks, e.g. the displayed curve's grid for a shared branch.
             output_info: Optional ObservableInfo for the result
 
         Returns:
@@ -384,16 +494,23 @@ class SigmondModelFunc:
         params = list(self.params)
 
         if isinstance(x_values, SigmondSampling):
-            result = self.func(x_values, *params)
+            if self.evaluate_grid is not None:
+                values = self._sampled_grid_values([x_values], reference_x)
+                return self._blank_invalid(SigmondSampling(values[:, 0], self._result_info_for_x(x_values, None, output_info), self.sampling_info))
+            result = self._blank_invalid(self._sampled_func(x_values, params))
             return result.with_observable_info(self._result_info_for_x(x_values, None, output_info))
 
         sequence_values = self._coerce_sequence(x_values)
         if sequence_values is not None and all(
             isinstance(x, SigmondSampling) for x in sequence_values
         ):
+            if self.evaluate_grid is not None:
+                values = self._sampled_grid_values(sequence_values, reference_x)
+                return [self._blank_invalid(SigmondSampling(values[:, i], self._result_info_for_x(x, i, output_info), self.sampling_info))
+                        for i, x in enumerate(sequence_values)]
             results: list[SigmondSampling] = []
             for i, x_val in enumerate(sequence_values):
-                result = self.func(x_val, *params)
+                result = self._blank_invalid(self._sampled_func(x_val, params))
                 results.append(result.with_observable_info(self._result_info_for_x(x_val, i, output_info)))
             return results
         if sequence_values is not None:
@@ -411,12 +528,80 @@ class SigmondModelFunc:
         else:
             return_single = False
 
+        if self.evaluate_grid is not None:
+            values = self._grid_values(x_values.astype(float), self._valid_index())
+            results = [
+                SigmondSampling(column, self._result_info_for_fixed_x(i, output_info), self._result_sampling_info())
+                for i, column in enumerate(values.T)
+            ]
+            return results[0] if return_single else results
+
         results = []
         for i, x_val in enumerate(x_values):
-            result = self.func(x_val, *params)
+            result = self._reduce(self._as_sampling(self.func(x_val, *params)))
             results.append(result.with_observable_info(self._result_info_for_fixed_x(i, output_info)))
 
         return results[0] if return_single else results
+
+    def _sampled_func(self, x_value: SigmondSampling, params: list[SigmondSampling]) -> SigmondSampling:
+        if self.func is None:
+            raise TypeError("this model evaluates only numeric x (it has a grid hook and no func)")
+        return self._as_sampling(self.func(x_value, *params))
+
+    def _sampled_grid_values(self, x_values, reference_x=None):
+        """Evaluate aligned noisy coordinates through the existing grid hook.
+
+        Each slot sees the reference grid plus its own coordinates, sorted.
+        Include the full-sample row in each call for branch alignment, without
+        evaluating every slot at every other slot's coordinates.
+        """
+        if not x_values:
+            return np.empty((self.sampling_info.num_resamplings + 1, 0))
+        if any(x.sampling_info != self.sampling_info for x in x_values):
+            raise ValueError("sampled x and fitted parameters cannot be paired: sampling metadata differ")
+        x = np.column_stack([v.data for v in x_values])
+        finite = x[np.isfinite(x)]
+        if not finite.size:
+            return np.full_like(x, np.nan, dtype=float)
+        if reference_x is None:
+            reference_x = np.linspace(finite.min(), finite.max(), 200)
+        reference = np.unique(np.r_[reference_x, finite.min(), finite.max()])
+        reference = reference[np.isfinite(reference)]
+        reference = np.unique(np.r_[reference, np.linspace(reference.min(), reference.max(), max(200, len(reference)))])
+        result = np.full_like(x, np.nan, dtype=float)
+        for slot, row in enumerate(x):
+            valid = np.isfinite(row)
+            grid = np.unique(np.r_[reference, row[valid]])
+            slots = np.array([0]) if slot == 0 else np.array([0, slot])
+            values = self._grid_values(grid, slots)
+            result[slot, valid] = values[-1, np.searchsorted(grid, row[valid])]
+        return result
+
+    def _as_sampling(self, result) -> SigmondSampling:
+        """A model whose value is a plain number (a constant) is the same value in every slot."""
+        if isinstance(result, SigmondSampling):
+            return result
+        return SigmondSampling.from_single_value(
+            result, ObservableInfo(f"{self.name}_result", 0, "n", "re"), self.sampling_info
+        )
+
+    def _param_matrix(self) -> np.ndarray:
+        """``(n_slots, n_params)``: each parameter's samples, full sample first."""
+        return np.column_stack([np.asarray(p.data, dtype=float) for p in self.params])
+
+    def _grid_values(self, x_values: np.ndarray, slots: np.ndarray | None = None) -> np.ndarray:
+        """The grid hook's ``(len(slots), len(x))`` values; every slot by default."""
+        if slots is None:
+            matrix = self._param_matrix()
+            slots = np.arange(matrix.shape[0])
+        else:
+            matrix = np.column_stack([np.asarray(p.data)[slots] for p in self.params])
+        values = np.asarray(self.evaluate_grid(x_values, matrix, slots), dtype=float)
+        if values.shape != (len(slots), len(x_values)):
+            raise ValueError(
+                f"evaluate_grid returned shape {values.shape}; expected {(len(slots), len(x_values))}"
+            )
+        return values
 
     def series(self, x_values, dim: str = "time", *, sector_info: SectorInfo | None = None,
                target: EnergyTarget | None = None, label: str | None = None,
@@ -473,7 +658,7 @@ class SigmondModelFunc:
 
         x_info = x_value.observable_info
         return ObservableInfo(
-            f"{self.func.__name__}({x_info.name})",
+            f"{self.name}({x_info.name})",
             x_info.index,
             "n",
             "re",
@@ -497,7 +682,7 @@ class SigmondModelFunc:
             )
 
         return ObservableInfo(
-            f"{self.func.__name__}_result",
+            f"{self.name}_result",
             index,
             "n",
             "re",
@@ -534,21 +719,30 @@ class SigmondModelFunc:
         x_values: np.ndarray | list[SigmondSampling] | SigmondSampling,
         confidence_level: float = 0.68,
     ) -> tuple:
-        """Evaluate mean, interval bounds, and full-sample values in one pass."""
+        """Evaluate mean, interval bounds, and full-sample values in one pass.
+
+        A point where any resample is non-finite has no interval: its mean and
+        bounds are NaN (the full-sample value is kept as evaluated).
+        """
         result_list, return_single = self._as_result_list(self(x_values))
         if not result_list:
             raise ValueError("x_values must contain at least one value")
-        means = np.array([r.mean for r in result_list])
         fulls = np.array([r.full_sample_value for r in result_list])
-
-        if result_list and result_list[0].sampling_info.method == "bootstrap":
-            intervals = [r.confidence_interval(confidence_level) for r in result_list]
-            lowers = np.array([interval[0] for interval in intervals])
-            uppers = np.array([interval[1] for interval in intervals])
-        else:
-            errors = np.array([r.error for r in result_list])
-            lowers = means - errors
-            uppers = means + errors
+        valid = np.array([bool(np.all(np.isfinite(r.resampled_values))) for r in result_list])
+        means = np.full(len(result_list), np.nan)
+        lowers = np.full(len(result_list), np.nan)
+        uppers = np.full(len(result_list), np.nan)
+        kept = [r for r, ok in zip(result_list, valid) if ok]
+        if kept:
+            means[valid] = [r.mean for r in kept]
+            if kept[0].sampling_info.method == "bootstrap":
+                intervals = [r.confidence_interval(confidence_level) for r in kept]
+                lowers[valid] = [interval[0] for interval in intervals]
+                uppers[valid] = [interval[1] for interval in intervals]
+            else:
+                errors = np.array([r.error for r in kept])
+                lowers[valid] = means[valid] - errors
+                uppers[valid] = means[valid] + errors
 
         if return_single:
             return means.item(), lowers.item(), uppers.item(), fulls.item()
@@ -567,8 +761,30 @@ class SigmondModelFunc:
     def evaluate_full_sample(
         self, x_values: np.ndarray | list[SigmondSampling] | SigmondSampling
     ) -> float | np.ndarray:
-        """Evaluate model using full-sample values."""
-        return self._evaluate_full_sample_values(x_values)
+        """Evaluate the model at the full-sample parameters only.
+
+        Numeric x never touches the resamples: the grid hook is asked for slot 0
+        alone, and ``func`` gets the full-sample parameter values as numbers.
+        Sampled x uses its full-sample coordinate and never reads resamples.
+        """
+        if isinstance(x_values, SigmondSampling):
+            return self.evaluate_full_sample(float(x_values.full_sample_value))
+        sequence = self._coerce_sequence(x_values)
+        if sequence is not None and any(isinstance(x, SigmondSampling) for x in sequence):
+            return self.evaluate_full_sample(np.asarray([
+                x.full_sample_value if isinstance(x, SigmondSampling) else float(x)
+                for x in sequence
+            ]))
+        x_arr = np.asarray(x_values, dtype=float)
+        x_flat = np.atleast_1d(x_arr)
+        if not hasattr(self, "params"):
+            raise ValueError("Parameters not set. Call set_parameters() first.")
+        if self.evaluate_grid is not None:
+            fulls = self._grid_values(x_flat, np.array([0]))[0]
+        else:
+            central = [float(p.full_sample_value) for p in self.params]
+            fulls = np.array([float(self.func(x, *central)) for x in x_flat])
+        return fulls.item() if x_arr.ndim == 0 else fulls
 
     def evaluate_samples(
         self, x_values: np.ndarray | list[SigmondSampling] | SigmondSampling
@@ -593,15 +809,15 @@ class SigmondModelFunc:
     def __repr__(self):
         if hasattr(self, "params"):
             param_names = list(self.params.obs.name)
-            return f"SigmondModelFunc({self.func.__name__}, parameters={param_names})"
-        return f"SigmondModelFunc({self.func.__name__}, parameters not set)"
+            return f"SigmondModelFunc({self.name}, parameters={param_names})"
+        return f"SigmondModelFunc({self.name}, parameters not set)"
 
     def __str__(self):
         if hasattr(self, "params"):
             param_labels = [str(info) for info in self.params.obs]
             param_str = ", ".join(param_labels)
-            return f"{self.func.__name__}(x; {param_str})"
-        return f"{self.func.__name__}(x; parameters not set)"
+            return f"{self.name}(x; {param_str})"
+        return f"{self.name}(x; parameters not set)"
 
 
 # Convenience functions for common models

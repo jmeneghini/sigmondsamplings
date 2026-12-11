@@ -151,7 +151,9 @@ _LATEX_COMMAND_UNICODE_MAP = {
     r"\det": "det",
 }
 _LATEX_SPACE_COMMAND_RE = re.compile(r"\\[,;:! ]")
-_LATEX_TEXT_COMMAND_RE = re.compile(r"\\(?:mathrm|operatorname|text)\s*\{([^{}]*)\}")
+_LATEX_TEXT_COMMAND_RE = re.compile(
+    r"\\(?:mathrm|operatorname|text|mathbf|boldsymbol)\s*\{([^{}]*)\}"
+)
 _LATEX_FRAC_RE = re.compile(r"\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}")
 _LATEX_ACCENT_RE = re.compile(r"\\(bar|tilde|widetilde)\s*\{([^{}]+)\}")
 _LATEX_SCRIPT_RE = re.compile(r"([_^])\s*(?:\{([^{}]*)\}|([^\\{}\s]))")

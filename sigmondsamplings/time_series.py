@@ -7,7 +7,7 @@ from numbers import Real
 import numpy as np
 import xarray as xr
 
-from .metadata import source_elements
+from .observables.series import source_elements
 
 
 def _numeric(value):

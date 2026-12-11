@@ -42,6 +42,9 @@ def to_html(text: str | None) -> str | None:
     for placeholder, ch in literals.items():
         text = text.replace(f"\\{ch}", placeholder)
     text = re.sub(r"\\(?:mathrm|operatorname|text)\s*\{([^{}]*)\}", r"\1", text)
+    text = re.sub(r"\\(?:mathbf|boldsymbol)\s*\{([^{}]*)\}", r"<b>\1</b>", text)
+    # Math spacing is a visible gap in typeset labels; keep it as one space.
+    text = re.sub(r"\\[,;: ]", " ", text)
 
     def script(match: re.Match[str]) -> str:
         marker, braced, plain = match.groups()

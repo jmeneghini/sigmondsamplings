@@ -14,6 +14,9 @@ from . import (
     data as data,
 )
 from . import (
+    energy as energy,
+)
+from . import (
     energy_level_collection as energy_level_collection,
 )
 from . import (
@@ -39,6 +42,9 @@ from . import (
 )
 from . import (
     observable_collection as observable_collection,
+)
+from . import (
+    observables as observables,
 )
 from . import (
     plotting as plotting,
@@ -148,26 +154,40 @@ from .correlators import (
     solve_gevp as solve_gevp,
 )
 from .data import SigmondData as SigmondData
-from .energy_level_collection import (
+from .energy.collection import (
     EnergyLevelMixin as EnergyLevelMixin,
 )
-from .energy_level_collection import (
+from .energy.collection import (
     MultiEnsembleEnergyCollection as MultiEnsembleEnergyCollection,
 )
-from .energy_level_collection import (
+from .energy.collection import (
     SingleEnsembleEnergyCollection as SingleEnsembleEnergyCollection,
 )
-from .energy_levels import (
+from .energy.kinematics import MultiParticleKinem as MultiParticleKinem
+from .energy.kinematics import TwoParticleKinem as TwoParticleKinem
+from .energy.levels import (
     EnergyObsInfo as EnergyObsInfo,
 )
-from .energy_levels import (
+from .energy.levels import (
     Particle as Particle,
 )
-from .energy_levels import (
+from .energy.levels import (
     SHEnergyObsInfo as SHEnergyObsInfo,
 )
-from .energy_levels import (
+from .energy.levels import (
     create_energy_obs_info as create_energy_obs_info,
+)
+from .energy.spectrum_spec import (
+    SectorResolved as SectorResolved,
+)
+from .energy.spectrum_spec import (
+    SectorSpec as SectorSpec,
+)
+from .energy.spectrum_spec import (
+    SpectrumResolved as SpectrumResolved,
+)
+from .energy.spectrum_spec import (
+    SpectrumSpec as SpectrumSpec,
 )
 from .ensemble_collection import (
     MultiEnsembleCollection as MultiEnsembleCollection,
@@ -289,32 +309,14 @@ from .fitting import (
 from .fitting import (
     predict_model as predict_model,
 )
-from .info import (
-    INDEP_ENSEMBLE as INDEP_ENSEMBLE,
+from .io.lazy import (
+    HDF5ObservableRecord as HDF5ObservableRecord,
 )
-from .info import (
-    EnsembleInfo as EnsembleInfo,
+from .io.lazy import (
+    LazySigmondBins as LazySigmondBins,
 )
-from .info import (
-    KnownEnsembles as KnownEnsembles,
-)
-from .info import (
-    ObservableInfo as ObservableInfo,
-)
-from .info import (
-    SamplingInfo as SamplingInfo,
-)
-from .info import (
-    SectorInfo as SectorInfo,
-)
-from .info import (
-    obs_kind_class as obs_kind_class,
-)
-from .info import (
-    obs_kinds as obs_kinds,
-)
-from .info import (
-    register_obs_kind as register_obs_kind,
+from .io.lazy import (
+    LazySigmondSampling as LazySigmondSampling,
 )
 from .io.loader import (
     MultiSigmondLoader as MultiSigmondLoader,
@@ -323,18 +325,34 @@ from .io.loader import (
     SigmondLoader as SigmondLoader,
 )
 from .io.writer import SigmondWriter as SigmondWriter
-from .kinematics import MultiParticleKinem as MultiParticleKinem
-from .kinematics import TwoParticleKinem as TwoParticleKinem
-from .lazy import (
-    HDF5ObservableRecord as HDF5ObservableRecord,
-)
-from .lazy import (
-    LazySigmondBins as LazySigmondBins,
-)
-from .lazy import (
-    LazySigmondSampling as LazySigmondSampling,
-)
 from .observable_collection import ObservableCollection as ObservableCollection
+from .observables.context import (
+    INDEP_ENSEMBLE as INDEP_ENSEMBLE,
+)
+from .observables.context import (
+    EnsembleInfo as EnsembleInfo,
+)
+from .observables.context import (
+    KnownEnsembles as KnownEnsembles,
+)
+from .observables.context import (
+    SamplingInfo as SamplingInfo,
+)
+from .observables.context import (
+    SectorInfo as SectorInfo,
+)
+from .observables.info import (
+    ObservableInfo as ObservableInfo,
+)
+from .observables.info import (
+    obs_kind_class as obs_kind_class,
+)
+from .observables.info import (
+    obs_kinds as obs_kinds,
+)
+from .observables.info import (
+    register_obs_kind as register_obs_kind,
+)
 from .plot_contracts import (
     PlotDefinition as PlotDefinition,
 )
@@ -456,18 +474,6 @@ from .sampling_array import (
 from .sampling_array import (
     SigmondSamplingArray as SigmondSamplingArray,
 )
-from .spectrum_spec import (
-    SectorResolved as SectorResolved,
-)
-from .spectrum_spec import (
-    SectorSpec as SectorSpec,
-)
-from .spectrum_spec import (
-    SpectrumResolved as SpectrumResolved,
-)
-from .spectrum_spec import (
-    SpectrumSpec as SpectrumSpec,
-)
 from .stats import SamplingStats as SamplingStats
 from .utils import (
     bootstrap_resample as bootstrap_resample,
@@ -505,22 +511,30 @@ from .utils import (
 
 __version__: str
 
-from .metadata import (
-    PointObsInfo as PointObsInfo,
-    EffectiveEnergyInfo as EffectiveEnergyInfo,
-    CorrelatorSource as CorrelatorSource,
-    RotationBinding as RotationBinding,
-    SeriesInfo as SeriesInfo,
-    EnergyTarget as EnergyTarget,
-)
-
-from .time_series import TimeAxis as TimeAxis, TimeSeriesView as TimeSeriesView
-
 from .arithmetic import (
-    DerivedObsInfo as DerivedObsInfo,
     DerivedElement as DerivedElement,
 )
-
+from .arithmetic import (
+    DerivedObsInfo as DerivedObsInfo,
+)
+from .observables.series import (
+    CorrelatorSource as CorrelatorSource,
+)
+from .observables.series import (
+    EffectiveEnergyInfo as EffectiveEnergyInfo,
+)
+from .observables.series import (
+    EnergyTarget as EnergyTarget,
+)
+from .observables.series import (
+    PointObsInfo as PointObsInfo,
+)
+from .observables.series import (
+    RotationBinding as RotationBinding,
+)
+from .observables.series import (
+    SeriesInfo as SeriesInfo,
+)
 from .predictions import PredictionSeriesInfo as PredictionSeriesInfo
 
 from .correlators.average import (
@@ -538,3 +552,5 @@ from .io.average import (
 
 from .average_spec import SigmondAverageSpec as SigmondAverageSpec
 from .average_spec import SigmondAverageTermSpec as SigmondAverageTermSpec
+from .time_series import TimeAxis as TimeAxis
+from .time_series import TimeSeriesView as TimeSeriesView

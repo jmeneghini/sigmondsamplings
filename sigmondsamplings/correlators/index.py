@@ -13,8 +13,14 @@ import warnings
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
-from ..info import EnsembleInfo, SamplingInfo
-from .keys import CorrelatorAtTimeInfo, CorrelatorInfo, CorrelatorMatrixInfo, KeyForm, VEVInfo
+from ..observables.context import EnsembleInfo, SamplingInfo
+from .native_keys import (
+    CorrelatorAtTimeInfo,
+    CorrelatorInfo,
+    CorrelatorMatrixInfo,
+    KeyForm,
+    VEVInfo,
+)
 from .observables import key_of
 from .operators import BasicLapHOperator, Channel, GenIrrepOperator, Operator, parse_operator
 
@@ -115,7 +121,7 @@ class CorrelatorIndex:
             label = key if isinstance(key, CorrelatorAtTimeInfo) else key.operator
             if label in names:
                 first_info = names[label]
-                from ..keys import unqualified
+                from .observable_keys import unqualified
 
                 if first_info.key != info.key and unqualified(first_info.key) == unqualified(info.key):
                     raise ValueError(

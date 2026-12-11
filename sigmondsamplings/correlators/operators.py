@@ -215,7 +215,7 @@ class Channel:
 
     def to_sector(self):
         """Physical sector; the exact momentum vector and row remain on the channel."""
-        from ..info import SectorInfo
+        from ..observables.context import SectorInfo
 
         return SectorInfo(S=self.strangeness, twoI=ISOSPINS[self.isospin],
                           psq=self.momentum_squared, irrep=self.irrep)

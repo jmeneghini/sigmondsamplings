@@ -26,7 +26,7 @@ from slat import get_irrep_latex_str
 from slat.plotting.lifecycle import figure_factory
 from slat.plotting.style import resolve_colors
 
-from ..energy_level_collection import SingleEnsembleEnergyCollection
+from ..energy.collection import SingleEnsembleEnergyCollection
 from ..plot_contracts import SpectrumOptions, SpectrumStyle
 from ..sampling import SigmondSampling
 from ..utils import stacked_positions

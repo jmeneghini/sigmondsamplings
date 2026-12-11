@@ -292,7 +292,7 @@ def parse_sampling(index, text: str):
 
     Jackknife uses one resample per stored bin.
     """
-    from sigmondsamplings.info import SamplingInfo
+    from sigmondsamplings.observables.context import SamplingInfo
 
     if not index.is_bins:
         raise ValueError("--sampling only applies to bins files; samplings keep their own plan")

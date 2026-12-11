@@ -152,11 +152,13 @@ class Axes(ABC):
         zorder: float | None = None,
         hover: Sequence[str] | None = None,
         fill: bool = True,
+        edgecolor: str | None = None,
         native: dict[str, Any] | None = None,
     ) -> None:
         """Unconnected markers. ``markersize`` is a marker diameter in points.
 
-        ``fill=False`` draws them hollow, outlined in ``color``.
+        ``fill=False`` draws them hollow, outlined in ``color``. ``edgecolor``
+        outlines them in that color instead, at the marker edge width.
         """
         self._points(
             x,
@@ -169,6 +171,7 @@ class Axes(ABC):
             zorder=zorder,
             hover=hover,
             fill=fill,
+            edgecolor=edgecolor,
             native=native,
         )
 
@@ -639,7 +642,8 @@ class Axes(ABC):
 
     @abstractmethod
     def _points(
-        self, x, y, *, color, markersize, marker, label, alpha, zorder, hover, fill, native
+        self, x, y, *, color, markersize, marker, label, alpha, zorder, hover, fill, edgecolor,
+        native,
     ) -> None: ...
 
     @abstractmethod

@@ -145,6 +145,133 @@ class SpectrumStyle(StrictModel):
         return self
 
 
+class FitPlotStyle(StrictModel):
+    """Per-element styling for :func:`~sigmondsamplings.fitting.plot_fit_result`.
+
+    Any color field left as ``None`` resolves to the rc-derived primary fit
+    color. ``band_label=None`` uses the bootstrap confidence level or labels
+    the jackknife standard-error band. The confidence level is a
+    ``plot_fit_result`` argument rather than style; other labels set to
+    ``None`` are left out of the legend.
+
+    Every element also has a ``*_kwargs`` dict that is passed to the backend
+    call as its ``native`` escape (matplotlib or plotly keywords), overriding
+    the typed fields on conflict.
+    """
+
+    fit_color: str | None = Field(default=None, description="Primary fit color; rc palette when unset.")
+
+    # Data points: error bars where x is exact, ellipses where x is sampled
+    show_data: bool = Field(default=True, description="Draw the data points.")
+    data_color: str = Field(default="black", description="Data point color.")
+    data_marker: str = Field(default="o", description="Data point marker.")
+    data_markersize: float = Field(default=4.0, ge=0, description="Data marker size.")
+    data_capsize: float = Field(default=3.0, ge=0, description="Error-bar cap size.")
+    data_label: str | None = Field(default="data", description="Legend label for the data.")
+    data_kwargs: dict[str, Any] = Field(default_factory=dict, description="Native data keywords.")
+
+    # Confidence ellipses for data points with a sampled x
+    show_confidence_ellipses: bool = Field(
+        default=True, description="Draw an ellipse for each point with a sampled x."
+    )
+    ellipse_facecolor: str | None = Field(default=None, description="Ellipse fill; fit color when unset.")
+    ellipse_edgecolor: str = Field(default="black", description="Ellipse edge color.")
+    ellipse_alpha: float = Field(default=0.35, ge=0, le=1, description="Ellipse opacity.")
+    ellipse_linewidth: float = Field(default=1.0, ge=0, description="Ellipse edge width.")
+    ellipse_center_color: str | None = Field(
+        default=None, description="Ellipse center color; data color when unset."
+    )
+    ellipse_center_markersize: float = Field(default=3.0, ge=0, description="Ellipse center size.")
+    ellipse_center_edgecolor: str | None = Field(
+        default=None, description="Ellipse center outline color; no outline when unset."
+    )
+    # See SamplingStats.confidence_ellipse_params. The defaults center each
+    # ellipse where an error bar would sit and make its projections the
+    # error-bar widths, robust to heavy bootstrap tails.
+    ellipse_center: Literal["full", "mean"] = Field(default="full", description="Ellipse center.")
+    ellipse_coverage: Literal["marginal", "joint"] = Field(
+        default="marginal", description="Marginal: projections are the error bars."
+    )
+    ellipse_estimator: Literal["auto", "robust", "covariance"] = Field(
+        default="auto", description="Ellipse shape estimator."
+    )
+    ellipse_kwargs: dict[str, Any] = Field(default_factory=dict, description="Native ellipse keywords.")
+
+    # The model evaluated at each data x (the curve's value there, not data)
+    show_model_at_data: bool = Field(default=False, description="Mark the model at each data x.")
+    model_at_data_label: str | None = Field(
+        default="model at data", description="Legend label for the model at the data."
+    )
+
+    # Bootstrap cloud of the data (or of the model at data without y_values)
+    show_bootstrap_cloud: bool = Field(default=False, description="Scatter every resample.")
+    cloud_color: str = Field(default="0.35", description="Resample cloud color.")
+    cloud_alpha: float = Field(default=0.12, ge=0, le=1, description="Resample cloud opacity.")
+    cloud_size: float = Field(default=2.0, ge=0, description="Resample marker diameter in points.")
+    cloud_kwargs: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Native cloud keywords. By default both backends rasterize the cloud "
+            "(plotly draws it with WebGL) and plotly skips its hover."
+        ),
+    )
+
+    # Confidence band
+    show_confidence_band: bool = Field(default=True, description="Draw the model's confidence band.")
+    band_color: str | None = Field(default=None, description="Band color; fit color when unset.")
+    band_alpha: float = Field(default=0.22, ge=0, le=1, description="Band opacity.")
+    band_label: str | None = Field(
+        default=None, description="Band label; bootstrap coverage or mean ± standard error when unset."
+    )
+    band_kwargs: dict[str, Any] = Field(default_factory=dict, description="Native band keywords.")
+
+    # Resample-mean fit line
+    show_mean: bool = Field(default=True, description="Draw the resample-mean curve.")
+    mean_color: str | None = Field(default=None, description="Mean curve color; fit color when unset.")
+    mean_linewidth: float = Field(default=2.0, ge=0, description="Mean curve width.")
+    mean_label: str | None = Field(default="resample mean", description="Mean curve legend label.")
+    mean_kwargs: dict[str, Any] = Field(default_factory=dict, description="Native mean keywords.")
+
+    # Full-sample fit line
+    show_full: bool = Field(default=True, description="Draw the full-sample curve.")
+    full_color: str = Field(default="black", description="Full-sample curve color.")
+    full_linewidth: float = Field(default=1.5, ge=0, description="Full-sample curve width.")
+    full_linestyle: str = Field(default="--", description="Full-sample curve style.")
+    full_label: str | None = Field(default="full sample", description="Full-sample legend label.")
+    full_kwargs: dict[str, Any] = Field(default_factory=dict, description="Native full-sample keywords.")
+
+    # Curve outside plot_fit_result's fit_support (extrapolation)
+    extrapolation_linestyle: str = Field(
+        default=":", description="Mean and full-sample curve style outside the fit support."
+    )
+    extrapolation_band_alpha: float = Field(
+        default=0.1, ge=0, le=1, description="Band opacity outside the fit support."
+    )
+
+    # Axes
+    title: str | None = Field(default=None, description="Axes title.")
+    xlabel: str | None = Field(default=None, description="x-axis label; from the model when unset.")
+    ylabel: str | None = Field(default=None, description="y-axis label; from the model when unset.")
+    grid: bool = Field(default=True, description="Draw a grid.")
+    grid_alpha: float = Field(default=0.25, ge=0, le=1, description="Grid opacity.")
+    show_legend: bool = Field(default=True, description="Draw the legend.")
+    legend_loc: str | None = Field(default=None, description="Legend location; automatic when unset.")
+    legend_frameon: bool = Field(default=False, description="Frame the legend.")
+    legend_fontsize: float | None = Field(default=None, description="Legend font size.")
+
+    # Fit-summary annotation box (params + metrics)
+    display_params: bool = Field(default=False, description="Annotate the fitted parameters.")
+    metrics: tuple[str, ...] | None = Field(
+        default=None,
+        description="Goodness-of-fit metrics computed against the plotted data, e.g. chi_squared.",
+    )
+    annotation_loc: str = Field(default="upper right", description="Annotation box location.")
+    annotation_fontsize: float | None = Field(default=None, description="Annotation font size.")
+    annotation_kwargs: dict[str, Any] = Field(
+        default_factory=dict, description="Native annotation keywords."
+    )
+
+
 class PlotInputError(ValueError):
     """Inputs cannot supply the requested diagnostic."""
 

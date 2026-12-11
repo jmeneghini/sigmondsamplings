@@ -35,7 +35,7 @@ from pydantic import Field, model_validator
 
 from slat import StrictModel
 
-from ..info import ObservableInfo
+from ..observables.info import ObservableInfo
 
 if TYPE_CHECKING:
     import optimagic as om

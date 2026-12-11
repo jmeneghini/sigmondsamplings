@@ -17,8 +17,8 @@ from typing import Literal
 import numpy as np
 
 from ..data import SigmondData
-from ..info import ObservableInfo
-from ..metadata import EffectiveEnergyInfo, PointObsInfo, source_elements
+from ..observables.info import ObservableInfo
+from ..observables.series import EffectiveEnergyInfo, PointObsInfo, source_elements
 from . import _kernels
 from .operators import _int
 

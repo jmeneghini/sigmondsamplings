@@ -1,6 +1,6 @@
 """Spec/Resolved config for observable-set edits.
 
-Follows the project Spec/Resolved config pattern (see :mod:`sigmondsamplings.spectrum_spec`):
+Follows the project Spec/Resolved config pattern (see :mod:`sigmondsamplings.energy.spectrum_spec`):
 an edit is modeled twice.
 
 * The ``*Op`` classes plus :class:`EditSpec` are the permissive TOML authoring surface.

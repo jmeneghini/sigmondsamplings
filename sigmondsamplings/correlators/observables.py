@@ -9,22 +9,30 @@ the ordinary collection queries::
     obs.group_by("correlator")
     ss query corrs.hdf5 --where obs_kind=correlator psq=0 --list-attrs
 
-The typed key is parsed on first use (labels are memoized, so this is cheap).
-A name that does not parse, e.g. one using a flavor or irrep that SS does not
-know yet, still loads: its ``key`` is ``None`` and :attr:`key_error` says why,
-and the quantum-number attributes are ``None``.
+The native descriptor is parsed on first use and exposed as ``native_key``.
+A name with an unknown flavor or irrep still loads. Its ``native_key`` is
+``None``, :attr:`key_error` gives the diagnostic, and the quantum-number
+attributes are ``None``. The scientific ``key`` describes the observable on
+its ensemble and includes any pivot qualification.
 
-The name is the key's canonical text when the info is built from a key, and
-is generated only when first needed (a large assembled matrix creates one info
-per cell).
+When constructed from a native descriptor, the info generates its canonical
+name only when needed.
 """
 
 from __future__ import annotations
 
-from ..info import (
-    INDEP_ENSEMBLE, EnsembleInfo, ObservableInfo, SectorInfo, register_obs_kind, sector_from_attrs,
+from ..observables.context import (
+    INDEP_ENSEMBLE,
+    EnsembleInfo,
+    SectorInfo,
+    sector_from_attrs,
 )
-from .keys import (
+from ..observables.info import (
+    ObservableInfo,
+    register_obs_kind,
+)
+from ..observables.series import RotationBinding, binding_from_record
+from .native_keys import (
     CORRELATOR_TAG,
     VEV_TAG,
     CorrelatorAtTimeInfo,
@@ -34,7 +42,6 @@ from .keys import (
     parse_key,
 )
 from .operators import Channel, Operator
-from ..metadata import RotationBinding, binding_from_record
 
 __all__ = ["CorrelatorObsInfo", "VEVObsInfo", "OverlapObsInfo", "observable_info_for"]
 
@@ -229,7 +236,7 @@ class CorrelatorObsInfo(_KeyedObsInfo):
         native = self.native_key
         if native is None:
             return super().key
-        from ..keys import correlator_series_key
+        from .observable_keys import correlator_series_key
 
         return correlator_series_key(
             self.ensemble_info, native.sink, native.source, native.hermitian, native.subtract_vev,
@@ -351,8 +358,8 @@ class VEVObsInfo(_KeyedObsInfo):
         native = self.native_key
         if native is None:
             return super().key
-        from ..identity import EnsembleKey
-        from ..keys import OperatorKey, VEVKey
+        from ..observables.identity import EnsembleKey
+        from .observable_keys import OperatorKey, VEVKey
 
         return VEVKey(EnsembleKey.of(self.ensemble_info), OperatorKey(native.operator, self.rotation),
                       self.re_im)
@@ -433,9 +440,9 @@ class OverlapObsInfo(ObservableInfo):
     @property
     def key(self):
         """The :class:`~sigmondsamplings.keys.OverlapKey`: operator, pivot level and convention."""
-        from ..identity import EnsembleKey
-        from ..keys import OperatorKey, OverlapKey
-        from ..metadata import RotationBinding
+        from ..observables.identity import EnsembleKey
+        from ..observables.series import RotationBinding
+        from .observable_keys import OperatorKey, OverlapKey
 
         return OverlapKey(EnsembleKey.of(self.ensemble_info), OperatorKey(self.operator),
                           RotationBinding(self.pivot_id, self.level.index), self.normalize)

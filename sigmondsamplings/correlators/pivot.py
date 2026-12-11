@@ -23,12 +23,13 @@ import xarray as xr
 
 from ..analysis import analyzer_for
 from ..data import SigmondData
-from ..identity import EstimateRef, buffer_digest, derived_ref
-from ..info import EnsembleInfo, ObservableInfo, SamplingInfo
+from ..observables.context import EnsembleInfo, SamplingInfo
+from ..observables.identity import EstimateRef, buffer_digest, derived_ref
+from ..observables.info import ObservableInfo
 from ..sampling import SigmondSampling
 from . import _kernels
-from .keys import CorrelatorMatrixInfo
 from .matrix import CorrelatorMatrix, Transformation, _joint_resample, _ratio
+from .native_keys import CorrelatorMatrixInfo
 from .observables import OverlapObsInfo
 from .operators import GenIrrepOperator, Operator, parse_operator
 
@@ -583,7 +584,7 @@ class SinglePivot:
         ordered = matrix if matrix.operators == basis else matrix.select(basis)
         # Canonicalize input and output inside bounded time chunks, including
         # removing contraction roundoff as the native HermMat writer does.
-        from ..metadata import RotationBinding
+        from ..observables.series import RotationBinding
 
         pivot_id = self.identifier
         bindings = {op.coordinate: RotationBinding(pivot_id, index)

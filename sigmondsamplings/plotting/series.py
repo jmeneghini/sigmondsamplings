@@ -125,7 +125,7 @@ class _FitCurve:
 
 
 def _effective_info(data: SigmondData):
-    from ..metadata import EffectiveEnergyInfo
+    from ..observables.series import EffectiveEnergyInfo
 
     if "time" not in data.dims:
         return None
@@ -141,9 +141,9 @@ def _default_offset(data: SigmondData) -> float:
 
 
 def _series_label(data, x):
-    from ..labels import coordinate_label, correlator_label
     from ..correlators.observables import CorrelatorObsInfo
-    from ..metadata import PointObsInfo
+    from ..labels import coordinate_label, correlator_label
+    from ..observables.series import PointObsInfo
 
     if x == "time":
         data.ts.elements  # Validate explicit context even with an offset/label override.

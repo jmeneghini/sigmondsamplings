@@ -20,22 +20,24 @@ import numpy as np
 
 from ..bins import SigmondBins
 from ..ensemble_collection import MultiEnsembleCollection, SingleEnsembleCollection
-from ..identity import artifact_fingerprint, import_ref
-from ..info import (
+from ..observables.context import (
     EnsembleInfo,
     KnownEnsembles,
-    ObservableInfo,
     SamplingInfo,
 )
-from ..lazy import (
+from ..observables.identity import artifact_fingerprint, import_ref
+from ..observables.info import (
+    ObservableInfo,
+)
+from ..sampling import SigmondSampling
+from . import obsmeta
+from .lazy import (
     HDF5ObservableRecord,
     LazySigmondBins,
     LazySigmondSampling,
     _FileRef,
     record_import_ref,
 )
-from ..sampling import SigmondSampling
-from . import obsmeta
 from .native import (
     NativeKeyError,
     NativeObservableKey,

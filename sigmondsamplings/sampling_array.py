@@ -35,7 +35,8 @@ import xarray as xr
 
 from .bins import SigmondBins
 from .data import SigmondData, _copy_infos, _kind_cls
-from .info import INDEP_ENSEMBLE, EnsembleInfo, ObservableInfo, SamplingInfo
+from .observables.context import INDEP_ENSEMBLE, EnsembleInfo, SamplingInfo
+from .observables.info import ObservableInfo
 from .sampling import SigmondSampling
 
 SAMPLE_DIM = "sample"
@@ -81,7 +82,7 @@ class _Placeholders:
         self._series: dict = {}
         self._record = None
         if "time" in self.dims and "time" in self.coords:
-            from .metadata import _json, _scalar, series_parent_record
+            from .observables.series import _json, _scalar, series_parent_record
 
             try:
                 [_scalar(t) for t in self.coords["time"]]
@@ -100,7 +101,7 @@ class _Placeholders:
                               ensemble_info=parent.ensemble_info, sector_info=parent.sector_info)
 
     def _point(self, idx):
-        from .metadata import PointObsInfo, SeriesInfo, _scalar
+        from .observables.series import PointObsInfo, SeriesInfo, _scalar
 
         parent = self.parent
         where = tuple((d, _scalar(self.coords[d][i]) if d in self.coords else i)

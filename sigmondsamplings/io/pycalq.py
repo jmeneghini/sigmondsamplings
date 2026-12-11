@@ -9,7 +9,7 @@ from typing import Any, cast
 
 import yaml
 
-from ..energy_levels import Particle
+from ..energy.levels import Particle
 
 ShiftParticleKey = tuple[str, int, int]
 ShiftParticleMap = dict[ShiftParticleKey, list[Particle]]
@@ -175,7 +175,7 @@ _TWO_I = {"singlet": 0, "doublet": 1, "triplet": 2, "quartet": 3}
 
 def _pycalq_channel_sector(name: str):
     """The isospin/strangeness ``SectorInfo`` a channel group name encodes, if any."""
-    from ..info import SectorInfo
+    from ..observables.context import SectorInfo
 
     match = _PYCALQ_CHANNEL.fullmatch(name)
     if match is None:
@@ -264,8 +264,8 @@ def read_pycalq_levels(
 
     import h5py
 
-    from ..energy_level_collection import SingleEnsembleEnergyCollection
-    from ..energy_levels import EnergyObsInfo, SHEnergyObsInfo
+    from ..energy.collection import SingleEnsembleEnergyCollection
+    from ..energy.levels import EnergyObsInfo, SHEnergyObsInfo
     from ..sampling import SigmondSampling
     from .loader import SigmondLoader
 
