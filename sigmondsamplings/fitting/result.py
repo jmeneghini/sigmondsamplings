@@ -103,6 +103,71 @@ def _read_records(
     ]
 
 
+def _records_differ(a: list[dict[str, Any]], b: list[dict[str, Any]]) -> bool:
+    if len(a) != len(b):
+        return True
+    for x, y in zip(a, b):
+        if (
+            int(x["resamp_idx"]) != int(y["resamp_idx"])
+            or bool(x["success"]) != bool(y["success"])
+            or str(x["message"]) != str(y["message"])
+            or not np.allclose(np.asarray(x["params"], dtype=float),
+                               np.asarray(y["params"], dtype=float), equal_nan=True)
+            or not np.isclose(float(x["chi2"]), float(y["chi2"]), equal_nan=True)
+        ):
+            return True
+    return False
+
+
+def _resolve_records(kwargs: dict[str, Any], file_records: list[dict[str, Any]] | None) -> None:
+    """Settle ``records``, ``n_fits``, ``n_failed`` and ``failures`` in ``kwargs`` for :meth:`FitResult.from_hdf5`.
+
+    The effective records are the explicitly supplied ``records=`` when given,
+    otherwise those read from the records file. Records cover every resample fit,
+    so when there are effective records all three summaries are derived from that
+    one list; supplied values that disagree are stale metadata, replaced with a
+    :class:`UserWarning`. Without records the supplied values are kept as given
+    (results stored with counts only, e.g. ``keep="none"`` or older runs).
+    """
+    explicit = kwargs.get("records")
+    if explicit is not None and file_records is not None and _records_differ(
+        sorted(explicit, key=lambda r: int(r["resamp_idx"])), file_records
+    ):
+        warnings.warn(
+            "from_hdf5: the supplied records differ from those in the records file; "
+            "using the supplied records",
+            UserWarning,
+            stacklevel=3,
+        )
+    records = explicit if explicit is not None else file_records
+    if records is None:
+        return
+    records = sorted(records, key=lambda r: int(r["resamp_idx"]))
+    failures = {int(r["resamp_idx"]): str(r["message"]) for r in records if not r["success"]}
+    derived = {"n_fits": len(records), "n_failed": len(failures)}
+    for name, value in derived.items():
+        supplied = kwargs.get(name)
+        if supplied is not None and int(supplied) != value:
+            warnings.warn(
+                f"from_hdf5: supplied {name}={supplied} disagrees with the "
+                f"{len(records)} per-resample records ({name}={value}); using the records",
+                UserWarning,
+                stacklevel=3,
+            )
+    supplied_failures = kwargs.get("failures")
+    if supplied_failures is not None and {
+        int(k): str(v) for k, v in supplied_failures.items()
+    } != failures:
+        warnings.warn(
+            f"from_hdf5: supplied failures for resamples {sorted(supplied_failures)} "
+            f"disagree with the per-resample records (failed: {sorted(failures)}); "
+            "using the records",
+            UserWarning,
+            stacklevel=3,
+        )
+    kwargs.update(records=records, failures=failures, **derived)
+
+
 def _claim_groups(filename: str | Path, groups: list[str], overwrite: bool) -> None:
     """Clear the way for the ``write_*`` methods to write ``groups`` into ``filename``.
 
@@ -719,17 +784,21 @@ class FitResult:
                 Restores :attr:`records`, and :attr:`failures` from the records that
                 did not succeed; without it both stay empty.
 
-                Whenever records are present (read from ``records_file`` or passed
-                as ``records=``), :attr:`n_fits` and :attr:`n_failed` are derived
-                from them: the number of records and the number with
-                ``success=False``. The records take precedence over ``n_fits`` /
-                ``n_failed`` passed in ``kwargs``; a supplied value that disagrees
-                is replaced and a :class:`UserWarning` is issued. Without records
-                the supplied counts (default ``0``) are used as given.
+                The effective records are ``records=`` when passed in ``kwargs``,
+                otherwise those read from ``records_file`` (a supplied list that
+                differs from the file's wins, with a :class:`UserWarning`). From
+                that one list :attr:`n_fits` (its length), :attr:`n_failed` and
+                :attr:`failures` (its ``success=False`` entries) are derived; any
+                ``n_fits``, ``n_failed`` or ``failures`` passed in ``kwargs`` that
+                disagrees is replaced, with a :class:`UserWarning`. Without
+                records the supplied values (default ``0`` / empty) are kept as
+                given, as for results stored with counts only.
             records_group: Group inside ``records_file`` (default ``"records"``).
             trace_path: Path to the optimagic SQLite log (from a ``trace_path=`` call).
                 When provided the final recorded criterion and parameters are used
-                to populate the reconstructed ``optimize_result``.
+                to populate the reconstructed ``optimize_result``. The read is
+                best-effort: an unreadable or missing log leaves :attr:`log_reader`
+                ``None`` and keeps the values read from HDF5.
             num_data_residuals: Number of data residuals (observables) used in the
                 original fit — required to compute :attr:`dof` correctly.
             **kwargs: Additional keyword arguments forwarded to the :class:`FitResult`
@@ -831,37 +900,18 @@ class FitResult:
                     kwargs.setdefault("cov_singular", bool(dset.attrs["CovSingular"]))
 
         # --- per-resample records ---
-        if records_file is not None:
-            records = _read_records(records_file, records_group, param_names)
-            kwargs.setdefault("records", records)
-            kwargs.setdefault(
-                "failures",
-                {r["resamp_idx"]: r["message"] for r in records if not r["success"]},
-            )
-        if kwargs.get("records") is not None:
-            # records cover every resample fit, so they fix the counts; a supplied
-            # count that disagrees is stale metadata and the records win
-            records = kwargs["records"]
-            derived = {
-                "n_fits": len(records),
-                "n_failed": sum(1 for r in records if not r["success"]),
-            }
-            for name, value in derived.items():
-                supplied = kwargs.get(name)
-                if supplied is not None and int(supplied) != value:
-                    warnings.warn(
-                        f"from_hdf5: supplied {name}={supplied} disagrees with the "
-                        f"{len(records)} per-resample records ({name}={value}); "
-                        "using the records",
-                        UserWarning,
-                        stacklevel=2,
-                    )
-                kwargs[name] = value
+        file_records = (
+            _read_records(records_file, records_group, param_names)
+            if records_file is not None
+            else None
+        )
+        _resolve_records(kwargs, file_records)
 
         # --- optimize_result stub (optionally populated from SQLite log) ---
         best: dict[str, float] = {
             name: float(s.full_sample_value) for name, s in zip(param_names, param_samplings)
         }
+        log_reader = None
         if trace_path is not None:
             try:
                 import optimagic as om
@@ -869,15 +919,16 @@ class FitResult:
                 reader = om.SQLiteLogReader(str(trace_path))
                 # use the final recorded func val and params
                 last_iter = reader.read_iteration(-1)
-                chi2_val = last_iter.scalar_fun
-                last_params = last_iter.params
-                best.update({k: float(v) for k, v in last_params.items() if k in best})
-                log_reader = reader  # store for later access
-
+                trace_chi2 = float(last_iter.scalar_fun)
+                trace_best = {
+                    k: float(v) for k, v in last_iter.params.items() if k in best
+                }
             except Exception:
-                pass  # log read is best-effort
-        else:
-            log_reader = None
+                pass  # log read is best-effort: keep the values read from HDF5
+            else:
+                chi2_val = trace_chi2
+                best.update(trace_best)
+                log_reader = reader  # store for later access
 
         opt_result = _LoadedOptimizeResult(
             fun=chi2_val,
