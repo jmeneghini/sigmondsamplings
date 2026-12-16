@@ -20,8 +20,11 @@ PAIRS = {
                      "GenIrrepOperator", "Operator", "PivotError", "PivotSettings", "PivotWarning",
                      "SinglePivot", "Transformation", "parse_operator", "solve_gevp")
     ],
-    "slat.io": [("SigmondLoader", sigmondsamplings)],
-    "slat.sampling": [("EnsembleInfo", sigmondsamplings), ("SamplingInfo", sigmondsamplings)],
+    "slat.io": [("SigmondLoader", sigmondsamplings), ("SigmondWriter", sigmondsamplings)],
+    "slat.sampling": [("EnsembleInfo", sigmondsamplings), ("SamplingInfo", sigmondsamplings),
+                      ("SigmondSampling", sigmondsamplings)],
+    "slat.energy": [(name, sigmondsamplings)
+                    for name in ("EnergyObsInfo", "SectorInfo", "SingleEnsembleEnergyCollection")],
     "slat.fitting": [
         (name, ss_fitting)
         for name in ("CallableXModel", "FitResult", "MinimizerConfig", "ParamSetSpec", "ParamSpec",
@@ -46,7 +49,7 @@ def test_names_are_identical(module):
 
 
 def test_import_stays_light():
-    code = ("import sys, slat.correlators, slat.io, slat.sampling, slat.fitting; "
+    code = ("import sys, slat.correlators, slat.io, slat.sampling, slat.fitting, slat.energy; "
             "print(int(any(m.startswith(('sigmondsamplings.correlators.pivot', "
             "'sigmondsamplings.fitting.fit', 'optimagic')) for m in sys.modules)))")
     out = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
@@ -109,3 +112,25 @@ def test_fit_result_from_public_names(tmp_path):
     result.write_params(tmp_path / "p.hdf5", group="fit")
     with h5py.File(tmp_path / "p.hdf5", "r") as handle:
         assert list(handle["fit"].attrs["ParamOrder"]) == ["A", "E"]
+
+
+def test_energy_export_roundtrip(tmp_path):
+    from slat.energy import EnergyObsInfo, SectorInfo, SingleEnsembleEnergyCollection
+    from slat.io import SigmondLoader, SigmondWriter
+    from slat.sampling import EnsembleInfo, SamplingInfo, SigmondSampling
+
+    ens = EnsembleInfo("slat_energy_ens", 4, 8, 16)
+    sector = SectorInfo(twoI=2, S=0, psq=0, irrep="T1up")
+    samplings = [SigmondSampling(np.array([0.5 + i, 0.51 + i, 0.49 + i, 0.5 + i, 0.505 + i]),
+                                 EnergyObsInfo(sector_info=sector, energy_type="elab", rot_idx=i,
+                                               ensemble_info=ens),
+                                 SamplingInfo.jackknife_for(ens)) for i in range(2)]
+    path = tmp_path / "spectrum.hdf5"
+    SigmondWriter(create_backups=False).write_hdf5(str(path), samplings, group="spectrum")
+    loaded = SigmondLoader(str(path), group="spectrum")
+    energies = loaded.energy_observables()
+    assert isinstance(energies, SingleEnsembleEnergyCollection)
+    by_rot = {s.observable_info.rot_idx: s for s in loaded.observables}
+    assert sorted(by_rot) == [0, 1]
+    for s in samplings:
+        assert np.array_equal(np.asarray(by_rot[s.observable_info.rot_idx].data), np.asarray(s.data))
