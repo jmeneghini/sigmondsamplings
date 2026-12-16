@@ -41,7 +41,7 @@ atomic_replace(path, data, *, encoding="utf-8", fsync=False,
 ### kbfit: `src/kbfit/project/run.py`
 
 kbfit already imports `slat.toml_config` and pins `sigmondsamplings>=0.5.1,<0.6`. Before
-switching, bump that pin to the release that ships `slat.files`.
+switching, bump that pin to `>=0.5.2,<0.6`, the first release that ships `slat.files`.
 
 ```python
 from slat.files import atomic_replace

@@ -6,6 +6,26 @@
 - [ ] `idx.correlator(sink = corr info)` is weird. maybe default to corr info 
 
 
+## 2026-12-16: release 0.5.2
+
+Version 0.5.1 → 0.5.2. kbfit and fvspec need these changes; kbfit's pin moves
+to `sigmondsamplings>=0.5.2,<0.6`.
+
+- `slat.correlators`, `slat.io`, `slat.sampling`, `slat.fitting` and
+  `slat.energy` re-export the sigmondsamplings classes (same objects, so class
+  identity survives HDF5 reload), including `SigmondWriter`/`SigmondSampling`
+  for spectroscopy export.
+- `slat.files.atomic_replace`: shared atomic writer with a private unique
+  temporary file in the destination directory, fsync and `os.replace`
+  (`docs/slat_atomic_replace_migration.md`).
+- `FitResult.from_hdf5` resolves the effective per-resample records once
+  (`records_file`, `records=` or both, explicit records authoritative) and
+  derives `n_fits`, `n_failed` and the `failures` map from them; supplied
+  metadata that conflicts with the records emits a warning. Counts supplied
+  without records (older kbfit runs, `keep="none"`) are preserved.
+- `FitResult.from_hdf5` tolerates an unreadable SQLite trace and still reloads
+  the remaining HDF5 data.
+
 ## 2026-12-10: correlator averaging
 
 Added the public symmetry-averaging plan/reducer, typed Sigmond recipes and
