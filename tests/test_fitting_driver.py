@@ -367,6 +367,172 @@ def test_records_round_trip_through_hdf5(tmp_path):
         assert got["n_iterations"] == want["n_iterations"]
         assert got["message"] == want["message"]
     assert loaded.failures == {records[6]["resamp_idx"]: "did not converge"}
+    # the counts agree with the restored records (regression: both came back 0)
+    assert loaded.n_fits == 40
+    assert loaded.n_failed == 1
+    assert loaded.summary()["n_fits"] == 40
+    assert loaded.summary()["n_failed"] == 1
+    # drop_failed can identify every failure, so it does not refuse
+    loaded.model_func(lambda x, a, e: a * np.exp(-e * x), drop_failed=True)
+    # without records the counts keep their (constructor) defaults
+    assert (bare.n_fits, bare.n_failed) == (0, 0)
+
+
+def test_from_hdf5_counts_follow_records_over_supplied_metadata(tmp_path):
+    from dataclasses import replace
+
+    result = _fit("bootstrap", n_resamp=24).fit_resampled(progress=False)
+    records = [dict(r) for r in result.records]
+    records[3] = {**records[3], "success": False, "message": "did not converge"}
+    result = replace(result, records=records, n_failed=1, failures={4: "did not converge"})
+    h5 = tmp_path / "results.h5"
+    result.write_params(h5)
+    result.write_chi2(h5)
+    result.write_records(h5)
+    load = dict(params_file=h5, chi2_file=h5, records_file=h5, num_data_residuals=len(T))
+
+    # consistent metadata is accepted silently
+    agreeing = FitResult.from_hdf5(**load, n_fits=24, n_failed=1)
+    assert (agreeing.n_fits, agreeing.n_failed) == (24, 1)
+
+    # contradicting metadata: the records win, with a warning
+    with pytest.warns(UserWarning, match="n_fits=0 .* records"):
+        stale = FitResult.from_hdf5(**load, n_fits=0)
+    assert (stale.n_fits, stale.n_failed) == (24, 1)
+    with pytest.warns(UserWarning, match="n_failed=5 .* records"):
+        stale = FitResult.from_hdf5(**load, n_failed=5)
+    assert (stale.n_fits, stale.n_failed) == (24, 1)
+
+    # records supplied directly (no records file) are honoured the same way
+    direct = FitResult.from_hdf5(params_file=h5, chi2_file=h5, records=records,
+                                 num_data_residuals=len(T))
+    assert (direct.n_fits, direct.n_failed) == (24, 1)
+
+    # no records: supplied counts pass through untouched (previous behaviour)
+    bare = FitResult.from_hdf5(params_file=h5, chi2_file=h5, n_fits=24, n_failed=1,
+                               num_data_residuals=len(T))
+    assert bare.records is None
+    assert (bare.n_fits, bare.n_failed) == (24, 1)
+
+
+def _model_curve(x, a, e):
+    return a * np.exp(-e * x)
+
+
+def _saved_fit_with_failure(tmp_path, method="bootstrap", n_resamp=24, failed_position=3):
+    """Write a resampled fit whose record at ``failed_position`` failed; return it and its load kwargs."""
+    from dataclasses import replace
+
+    result = _fit(method, n_resamp=n_resamp).fit_resampled(progress=False)
+    records = [dict(r) for r in result.records]
+    records[failed_position] = {
+        **records[failed_position], "success": False, "message": "file failure"
+    }
+    result = replace(result, records=records)
+    h5 = tmp_path / "results.h5"
+    result.write_params(h5)
+    result.write_chi2(h5)
+    result.write_records(h5)
+    return records, dict(params_file=h5, chi2_file=h5, num_data_residuals=len(T))
+
+
+def _excluded_slots(model):
+    assert model.valid_slots is not None
+    return sorted(int(i) for i in np.flatnonzero(~model.valid_slots))
+
+
+def test_direct_records_derive_failures_and_drop_the_exact_index(tmp_path):
+    records, load = _saved_fit_with_failure(tmp_path)  # file: resamp_idx 4 failed
+    direct = [dict(r) for r in records]
+    direct[3] = {**direct[3], "success": True, "message": ""}
+    direct[8] = {**direct[8], "success": False, "message": "direct failure"}  # resamp_idx 9
+
+    # direct records only: the failure map comes from the same list as the counts
+    only_direct = FitResult.from_hdf5(**load, records=direct)
+    assert (only_direct.n_fits, only_direct.n_failed) == (24, 1)
+    assert only_direct.failures == {9: "direct failure"}
+    assert _excluded_slots(only_direct.model_func(_model_curve, drop_failed=True)) == [9]
+
+    # records file only: index 4 is dropped
+    from_file = FitResult.from_hdf5(**load, records_file=load["params_file"])
+    assert from_file.failures == {4: "file failure"}
+    assert _excluded_slots(from_file.model_func(_model_curve, drop_failed=True)) == [4]
+
+    # both, with equal failure counts at different indices: the explicit list is
+    # authoritative for counts AND the failure map, and the conflict is reported
+    with pytest.warns(UserWarning, match="records"):
+        both = FitResult.from_hdf5(**load, records_file=load["params_file"], records=direct)
+    assert [r["success"] for r in both.records] == [r["success"] for r in direct]
+    assert (both.n_fits, both.n_failed) == (24, 1)
+    assert both.failures == {9: "direct failure"}
+    assert _excluded_slots(both.model_func(_model_curve, drop_failed=True)) == [9]
+
+    # both, identical: no warning
+    import warnings as _w
+
+    with _w.catch_warnings():
+        _w.simplefilter("error")
+        same = FitResult.from_hdf5(**load, records_file=load["params_file"], records=records)
+    assert same.failures == {4: "file failure"}
+
+
+def test_supplied_failures_conflicting_with_records_are_replaced(tmp_path):
+    records, load = _saved_fit_with_failure(tmp_path)  # resamp_idx 4 failed
+    with pytest.warns(UserWarning, match="failures"):
+        loaded = FitResult.from_hdf5(
+            **load, records_file=load["params_file"], failures={7: "stale"}
+        )
+    assert loaded.failures == {4: "file failure"}
+    assert loaded.n_failed == 1
+    assert _excluded_slots(loaded.model_func(_model_curve, drop_failed=True)) == [4]
+
+    # with a directly supplied list too
+    with pytest.warns(UserWarning, match="failures"):
+        loaded = FitResult.from_hdf5(**load, records=records, failures={7: "stale"})
+    assert loaded.failures == {4: "file failure"}
+
+
+def test_counts_and_failures_without_records_pass_through(tmp_path):
+    _, load = _saved_fit_with_failure(tmp_path)
+    # older kbfit runs / keep="none": only counts were kept
+    counts_only = FitResult.from_hdf5(**load, n_fits=24, n_failed=2)
+    assert counts_only.records is None
+    assert (counts_only.n_fits, counts_only.n_failed) == (24, 2)
+    assert counts_only.failures == {}
+    with pytest.raises(ValueError, match="cannot be dropped"):
+        counts_only.model_func(_model_curve, drop_failed=True)
+
+    supplied = FitResult.from_hdf5(**load, n_fits=24, n_failed=1, failures={5: "kept"})
+    assert supplied.failures == {5: "kept"}
+    assert _excluded_slots(supplied.model_func(_model_curve, drop_failed=True)) == [5]
+
+
+def test_failed_jackknife_records_still_refuse_drop_failed(tmp_path):
+    _, load = _saved_fit_with_failure(tmp_path, method="jackknife", n_resamp=20)
+    loaded = FitResult.from_hdf5(**load, records_file=load["params_file"])
+    assert (loaded.n_fits, loaded.n_failed) == (20, 1)
+    assert loaded.failures == {4: "file failure"}
+    with pytest.raises(ValueError, match="only bootstrap"):
+        loaded.model_func(_model_curve, drop_failed=True)
+
+
+def test_unreadable_trace_still_reloads_hdf5_data(tmp_path):
+    records, load = _saved_fit_with_failure(tmp_path)
+    trace = tmp_path / "trace.db"
+    trace.write_bytes(b"this is not an SQLite database")
+    loaded = FitResult.from_hdf5(**load, records_file=load["params_file"], trace_path=trace)
+    assert loaded.log_reader is None
+    assert loaded.trace_path == trace
+    assert list(loaded.param_names) == ["A", "E"]
+    assert (loaded.n_fits, loaded.n_failed) == (24, 1)
+    assert loaded.failures == {4: "file failure"}
+    assert loaded.chi2 == pytest.approx(
+        float(FitResult.from_hdf5(**load).chi_squared.full_sample_value)
+    )
+
+    missing = FitResult.from_hdf5(**load, trace_path=tmp_path / "absent.db")
+    assert missing.log_reader is None
+    assert list(missing.param_names) == ["A", "E"]
 
 
 def test_from_hdf5_keeps_declared_param_order(tmp_path):
