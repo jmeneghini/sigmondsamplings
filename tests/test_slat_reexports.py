@@ -10,6 +10,7 @@ from pivot_data import spectrum
 
 import sigmondsamplings
 import sigmondsamplings.correlators as ss_correlators
+import sigmondsamplings.fitting as ss_fitting
 from sigmondsamplings.observables.series import RotationBinding as SSRotationBinding
 
 PAIRS = {
@@ -21,6 +22,11 @@ PAIRS = {
     ],
     "slat.io": [("SigmondLoader", sigmondsamplings)],
     "slat.sampling": [("EnsembleInfo", sigmondsamplings), ("SamplingInfo", sigmondsamplings)],
+    "slat.fitting": [
+        (name, ss_fitting)
+        for name in ("CallableXModel", "FitResult", "MinimizerConfig", "ParamSetSpec", "ParamSpec",
+                     "SamplingFit", "WhiteningTransform", "algorithm_settings")
+    ],
 }
 
 
@@ -40,8 +46,9 @@ def test_names_are_identical(module):
 
 
 def test_import_stays_light():
-    code = ("import sys, slat.correlators, slat.io, slat.sampling; "
-            "print(int(any(m.startswith('sigmondsamplings.correlators.pivot') for m in sys.modules)))")
+    code = ("import sys, slat.correlators, slat.io, slat.sampling, slat.fitting; "
+            "print(int(any(m.startswith(('sigmondsamplings.correlators.pivot', "
+            "'sigmondsamplings.fitting.fit', 'optimagic')) for m in sys.modules)))")
     out = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
     assert out.stdout.strip() == "0"
 
@@ -75,3 +82,30 @@ def test_hdf5_readback_has_same_classes(tmp_path):
         binding = loaded.bindings[op.coordinate]
         assert type(binding) is RotationBinding is SSRotationBinding
         assert binding == RotationBinding(pivot.identifier, index)
+
+
+def test_fit_result_from_public_names(tmp_path):
+    import h5py
+
+    from slat.fitting import (
+        CallableXModel,
+        FitResult,
+        MinimizerConfig,
+        ParamSetSpec,
+        ParamSpec,
+        SamplingFit,
+    )
+
+    matrix, _ = spectrum(noise=.001)
+    series = matrix.correlator(matrix.operators[0], matrix.operators[0]).to_real()
+    data = series.ts.window(1, 5)
+    model = CallableXModel(lambda t, p: p[0] * np.exp(-p[1] * t), ("A", "E"))
+    params = ParamSetSpec(values={"A": ParamSpec(initial=1., lower=0, upper=50),
+                                  "E": ParamSpec(initial=.3, lower=.01, upper=3)}).resolve()
+    fit = SamplingFit.from_data(data, model, params, minimizer=MinimizerConfig(algorithm="scipy_ls_trf"))
+    assert fit.objective.whitening.source == "cholesky"
+    result = fit.fit_resampled(backend="serial", num_workers=1, progress=False)
+    assert type(result) is FitResult is ss_fitting.FitResult
+    result.write_params(tmp_path / "p.hdf5", group="fit")
+    with h5py.File(tmp_path / "p.hdf5", "r") as handle:
+        assert list(handle["fit"].attrs["ParamOrder"]) == ["A", "E"]
