@@ -367,6 +367,52 @@ def test_records_round_trip_through_hdf5(tmp_path):
         assert got["n_iterations"] == want["n_iterations"]
         assert got["message"] == want["message"]
     assert loaded.failures == {records[6]["resamp_idx"]: "did not converge"}
+    # the counts agree with the restored records (regression: both came back 0)
+    assert loaded.n_fits == 40
+    assert loaded.n_failed == 1
+    assert loaded.summary()["n_fits"] == 40
+    assert loaded.summary()["n_failed"] == 1
+    # drop_failed can identify every failure, so it does not refuse
+    loaded.model_func(lambda x, a, e: a * np.exp(-e * x), drop_failed=True)
+    # without records the counts keep their (constructor) defaults
+    assert (bare.n_fits, bare.n_failed) == (0, 0)
+
+
+def test_from_hdf5_counts_follow_records_over_supplied_metadata(tmp_path):
+    from dataclasses import replace
+
+    result = _fit("bootstrap", n_resamp=24).fit_resampled(progress=False)
+    records = [dict(r) for r in result.records]
+    records[3] = {**records[3], "success": False, "message": "did not converge"}
+    result = replace(result, records=records, n_failed=1, failures={4: "did not converge"})
+    h5 = tmp_path / "results.h5"
+    result.write_params(h5)
+    result.write_chi2(h5)
+    result.write_records(h5)
+    load = dict(params_file=h5, chi2_file=h5, records_file=h5, num_data_residuals=len(T))
+
+    # consistent metadata is accepted silently
+    agreeing = FitResult.from_hdf5(**load, n_fits=24, n_failed=1)
+    assert (agreeing.n_fits, agreeing.n_failed) == (24, 1)
+
+    # contradicting metadata: the records win, with a warning
+    with pytest.warns(UserWarning, match="n_fits=0 .* records"):
+        stale = FitResult.from_hdf5(**load, n_fits=0)
+    assert (stale.n_fits, stale.n_failed) == (24, 1)
+    with pytest.warns(UserWarning, match="n_failed=5 .* records"):
+        stale = FitResult.from_hdf5(**load, n_failed=5)
+    assert (stale.n_fits, stale.n_failed) == (24, 1)
+
+    # records supplied directly (no records file) are honoured the same way
+    direct = FitResult.from_hdf5(params_file=h5, chi2_file=h5, records=records,
+                                 num_data_residuals=len(T))
+    assert (direct.n_fits, direct.n_failed) == (24, 1)
+
+    # no records: supplied counts pass through untouched (previous behaviour)
+    bare = FitResult.from_hdf5(params_file=h5, chi2_file=h5, n_fits=24, n_failed=1,
+                               num_data_residuals=len(T))
+    assert bare.records is None
+    assert (bare.n_fits, bare.n_failed) == (24, 1)
 
 
 def test_from_hdf5_keeps_declared_param_order(tmp_path):

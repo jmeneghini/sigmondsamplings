@@ -29,6 +29,7 @@ recomputed here — keeping them consistent with the rest of the framework.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -717,6 +718,14 @@ class FitResult:
             records_file: HDF5 file written by :meth:`write_records` (optional).
                 Restores :attr:`records`, and :attr:`failures` from the records that
                 did not succeed; without it both stay empty.
+
+                Whenever records are present (read from ``records_file`` or passed
+                as ``records=``), :attr:`n_fits` and :attr:`n_failed` are derived
+                from them: the number of records and the number with
+                ``success=False``. The records take precedence over ``n_fits`` /
+                ``n_failed`` passed in ``kwargs``; a supplied value that disagrees
+                is replaced and a :class:`UserWarning` is issued. Without records
+                the supplied counts (default ``0``) are used as given.
             records_group: Group inside ``records_file`` (default ``"records"``).
             trace_path: Path to the optimagic SQLite log (from a ``trace_path=`` call).
                 When provided the final recorded criterion and parameters are used
@@ -829,6 +838,25 @@ class FitResult:
                 "failures",
                 {r["resamp_idx"]: r["message"] for r in records if not r["success"]},
             )
+        if kwargs.get("records") is not None:
+            # records cover every resample fit, so they fix the counts; a supplied
+            # count that disagrees is stale metadata and the records win
+            records = kwargs["records"]
+            derived = {
+                "n_fits": len(records),
+                "n_failed": sum(1 for r in records if not r["success"]),
+            }
+            for name, value in derived.items():
+                supplied = kwargs.get(name)
+                if supplied is not None and int(supplied) != value:
+                    warnings.warn(
+                        f"from_hdf5: supplied {name}={supplied} disagrees with the "
+                        f"{len(records)} per-resample records ({name}={value}); "
+                        "using the records",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                kwargs[name] = value
 
         # --- optimize_result stub (optionally populated from SQLite log) ---
         best: dict[str, float] = {
